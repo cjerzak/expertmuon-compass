@@ -47,7 +47,7 @@ optimizer = ExpertMuonCompass([
 ], lr=0.00125)
 ```
 
-Use PyTorch learning-rate schedulers and `state_dict()` as usual. A scheduled radius uses a fixed copy of each group's initial learning rate as its peak. For warmup, pass the intended peak explicitly, for example `ExpertMuonCompass([experts], lr=0.0, peak_lr=0.00125)`. A scheduled radius starting at zero requires this positive peak.
+Use PyTorch learning-rate schedulers and `state_dict()` as usual. A scheduled radius uses a fixed copy of each group's initial learning rate as its peak. Pass `peak_lr` whenever warmup starts below the intended maximum, including a positive starting rate such as `ExpertMuonCompass([experts], lr=1e-6, peak_lr=0.00125)`. Starting at zero requires an explicit positive peak.
 
 When loading an older checkpoint whose learning rate and peak were the same tensor, Compass uses the scheduler's saved `initial_lr` if available. If a manual schedule overwrote the only copy of the original peak, set `checkpoint["param_groups"][i]["peak_lr"]` to the known peak before loading.
 
@@ -94,7 +94,23 @@ If your model stores individual expert weights as separate 2-D leaves, give all 
 
 With `mask_compatible_extra_args=True`, give `active` the full structure of `params`. Supply a boolean vector for each packed expert family, a boolean scalar for each separate matrix, and `True` for leaves assigned to AdamW. Omitting `active` makes every entry participate. For sweeps with `jit` or `vmap`, the learning rate and explicit peak can be finite scalar JAX arrays. Learning rates may be zero and explicit peaks must be positive.
 
-With data-parallel training, count tokens across the same workers and microbatches used for the gradient. Family normalization needs the whole family. Supply complete families to each PyTorch optimizer, or use global JAX arrays with `jit`.
+## Distributed training
+
+With PyTorch `DistributedDataParallel`, every replica needs the same activity mask for a packed expert weight. Sum the routing counts over the same microbatches and data-parallel ranks as the gradient. Here `microbatch_routes` contains this replica's expert indices for the current optimizer step.
+
+```python
+import torch.distributed as dist
+
+counts = torch.zeros(len(experts), dtype=torch.long, device=experts.device)
+for route in microbatch_routes:
+    counts += route.reshape(-1).bincount(minlength=len(experts))
+dist.all_reduce(counts, group=ddp_model.process_group)
+optimizer.step(active={experts: counts > 0})
+```
+
+Family normalization also needs every expert for the same layer and projection. Supply the whole family to each PyTorch optimizer. If you split a family across expert-parallel ranks, each rank normalizes its local subset. A single expert per rank gives a family factor of one.
+
+In JAX, pass global arrays to `jax.jit`. For packed families, sharding the expert axis with `PartitionSpec("experts", None, None)` works with either automatic or explicit mesh axes. Use automatic sharding when splitting matrix rows or columns. Explicit sharding of those dimensions can raise `ShardingTypeError` in the Newton–Schulz products.
 
 ## Update and options
 
@@ -115,11 +131,15 @@ Here `O` is the orthogonalized direction. For the family factor `c`, take the po
 | `momentum`, `ns_steps`, `weight_decay` | `0.95`, `5`, `0.01` | Momentum coefficient, Newton–Schulz iteration count, and decoupled decay. `beta2=0.95` controls NorMuon's row second moment. |
 | `output_axis` | `-2` | Axis for output rows in weight storage. Use `-1` for input-by-output kernels. |
 
+NorMuon restores each row-preconditioned matrix's Frobenius norm and scales it by `√max(1, out / in)`. The ratio of Muon's shape factor to NorMuon's is `0.2 √in`. Tune the learning rate for the chosen base and matrix widths. The decoupled decay multiplier on active weights is `1 − lr × weight_decay`.
+
 An inactive Muon expert keeps its weight and momentum. With the NorMuon base, it takes the original zero-gradient momentum step with both Compass factors set to one and decay disabled. Both bases exclude inactive experts from the family means. [NorMuon reference implementation](https://github.com/zichongli5/NorMuon)
 
 Both backends also export `compass_factors(direction, gradient, active=..., row_strength=...)`. Pass one `[experts, output, input]` family and the proposed direction before the minus sign. The result is two vectors, `c` and `α`, which can be applied to another matrix optimizer as `(c * α)[:, None, None] * direction`.
 
 The paper used FP32 weights, gradients, matrix products, and optimizer state. This implementation keeps momentum and matrix arithmetic in FP32. Only the per-expert scalars for family normalization use FP64 where available. JAX follows the application's `jax_enable_x64` setting, and PyTorch uses FP32 on MPS. For paper-style CUDA precision in PyTorch, select `torch.set_float32_matmul_precision("highest")` in your training script.
+
+The Optax transformation returns each update in its parameter's dtype. When you omit `params` with `weight_decay=0`, each update takes its gradient's dtype.
 
 ## Tests
 

@@ -1,0 +1,39 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13"]
+    env:
+      JAX_PLATFORMS: cpu
+      JAX_ENABLE_X64: ${{ matrix.python != '3.11' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install minimum backend versions
+        if: matrix.python == '3.10'
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.3.0
+          python -m pip install 'numpy<2' jax==0.4.35 jaxlib==0.4.35 optax==0.2.5
+      - name: Install CPU PyTorch
+        if: matrix.python != '3.10'
+        run: python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+      - name: Install package and test tools
+        run: python -m pip install '.[torch,jax]' pytest ruff
+      - name: Lint and test both backends
+        run: |
+          python -c "import expertmuon_compass.jax, expertmuon_compass.torch"
+          ruff check src tests
+          ruff format --check src tests
+          python -m pytest -q -rs

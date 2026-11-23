@@ -44,6 +44,11 @@ def test_analytic_factors(backend):
         c, radius = compass_factors(array(o), array(g), **kwargs)
         np.testing.assert_array_equal(c, np.ones(4))
         np.testing.assert_array_equal(radius, np.ones(4))
+    for strength in (float("nan"), array(np.float64("nan"))):
+        c, radius = compass_factors(array(o), array(g), active=active, row_strength=strength)
+        np.testing.assert_allclose(c, [*expected_c, 1.0], rtol=2e-6)
+        np.testing.assert_array_equal(radius, [np.nan, np.nan, np.nan, 1.0])
+        assert np.asarray(radius).dtype == np.float32
     c, radius = compass_factors(array(o[:1] * 0), array(g[:1]))
     np.testing.assert_array_equal([np.asarray(c), np.asarray(radius)], [[1], [1]])
 
@@ -51,11 +56,21 @@ def test_analytic_factors(backend):
 @pytest.mark.parametrize("backend", ["torch", "torch_gpu", "jax"])
 @pytest.mark.parametrize("base", ["muon", "normuon"])
 @pytest.mark.parametrize("row_radius", ["scheduled", "always"])
-def test_paper_trajectory(backend, base, row_radius):
+@pytest.mark.parametrize("output_axis", [-2, -1])
+def test_paper_trajectory(backend, base, row_radius, output_axis):
     # Frozen outputs from the authors' per-matrix FP32 reference implementation.
     expected = json.loads(Path(__file__).with_name("reference.json").read_text())[base]
     initial, gradients, masks, rates = training_data()
-    options = dict(base=base, row_radius=row_radius, peak_lr=rates[0], weight_decay=0.07)
+    if output_axis == -1:
+        initial = initial.swapaxes(-2, -1)
+        gradients = gradients.swapaxes(-2, -1)
+    options = dict(
+        base=base,
+        row_radius=row_radius,
+        peak_lr=rates[0],
+        weight_decay=0.07,
+        output_axis=output_axis,
+    )
     if backend.startswith("torch"):
         torch = pytest.importorskip("torch")
         from expertmuon_compass.torch import ExpertMuonCompass
@@ -89,21 +104,21 @@ def test_paper_trajectory(backend, base, row_radius):
         import jax.numpy as jnp
         from expertmuon_compass.jax import expert_muon_compass
 
-        # Flax layouts put the same physical output rows on the final axis.
-        p = jnp.asarray(initial.swapaxes(-1, -2))
-        opt = expert_muon_compass(lambda i: jnp.array(rates)[i], output_axis=-1, **options)
+        p = jnp.asarray(initial)
+        opt = expert_muon_compass(lambda i: jnp.array(rates)[i], **options)
         state = opt.init(p)
         update = jax.jit(opt.update)
         for gradient, mask in zip(gradients, masks):
-            delta, state = update(
-                jnp.asarray(gradient.swapaxes(-1, -2)), state, p, active=jnp.asarray(mask)
-            )
+            delta, state = update(jnp.asarray(gradient), state, p, active=jnp.asarray(mask))
             p = optax.apply_updates(p, delta)
-        weights = p.swapaxes(-1, -2)
-        momentum = state.momentum.swapaxes(-1, -2)
+        weights = p
+        momentum = state.momentum
         variance = state.row_variance
         assert int(state.count) == len(rates)
 
+    if output_axis == -1:
+        weights = weights.swapaxes(-2, -1)
+        momentum = momentum.swapaxes(-2, -1)
     np.testing.assert_allclose(weights, expected["weights"][row_radius], atol=4e-7, rtol=3e-6)
     np.testing.assert_allclose(momentum, expected["momentum"], atol=3e-7, rtol=2e-6)
     if base == "normuon":
@@ -207,6 +222,64 @@ def test_jitted_partition_matches_native_adamw():
     assert jax.tree.structure(state) == jax.tree.structure(tx.init(p))
 
 
+@pytest.mark.parametrize("expert_family", [False, True])
+def test_jax_update_dtype_follows_each_parameter_or_gradient(expert_family):
+    pytest.importorskip("optax")
+    import jax
+    import jax.numpy as jnp
+    from expertmuon_compass.jax import expert_muon_compass
+
+    dtypes = [jnp.bfloat16, jnp.float16, jnp.float32]
+    if jax.config.x64_enabled:
+        dtypes.append(jnp.float64)
+    params = tuple(jnp.eye(2, 3, dtype=dtype) for dtype in dtypes)
+    grads = params[1:] + params[:1]
+    coefficient = jnp.asarray(np.float64(0.95))
+    tx = expert_muon_compass(
+        jnp.asarray(np.float64(0.02)),
+        expert_family=expert_family,
+        base="normuon",
+        momentum=coefficient,
+        beta2=coefficient,
+        weight_decay=0,
+    )
+    state = tx.init(params)
+    update = jax.jit(tx.update)
+    for supplied, targets in ((params, params), (None, grads)):
+        deltas, next_state = update(grads, state, supplied)
+        for delta, target in zip(deltas, targets):
+            assert delta.dtype == target.dtype
+            assert float(delta[0, 0]) < 0
+        assert all(m.dtype == jnp.float32 for m in next_state.momentum + next_state.row_variance)
+
+
+@pytest.mark.parametrize("composition", ["raw_add", "ema", "multisteps"])
+def test_jax_bfloat16_scan(composition):
+    optax = pytest.importorskip("optax")
+    import jax
+    import jax.numpy as jnp
+    from expertmuon_compass.jax import expert_muon_compass
+
+    params = jnp.zeros((2, 3, 4), dtype=jnp.bfloat16)
+    tx = expert_muon_compass(0.02)
+    apply = optax.apply_updates
+    if composition == "raw_add":
+        apply = jnp.add
+    elif composition == "ema":
+        tx = optax.chain(tx, optax.ema(0.9))
+    else:
+        tx = optax.MultiSteps(tx, every_k_schedule=2)
+
+    def step(carry, _):
+        p, state = carry
+        delta, state = tx.update(jnp.ones_like(p), state, p)
+        return (apply(p, delta), state), None
+
+    (weights, _), _ = jax.lax.scan(step, (params, tx.init(params)), None, length=3)
+    assert weights.dtype == params.dtype
+    assert float(weights[0, 0, 0]) < 0
+
+
 @pytest.mark.parametrize("base", ["muon", "normuon"])
 def test_jax_separate_leaf_families(base):
     optax = pytest.importorskip("optax")
@@ -249,9 +322,13 @@ def test_invalid_groups_and_masks():
         ExpertMuonCompass([{"params": [p], "expert_family": True}])
     opt = ExpertMuonCompass([p])
     p.grad = torch.ones_like(p)
+    for invalid in ([], [p], torch.tensor([True, False])):
+        with pytest.raises(TypeError, match="mapping"):
+            opt.step(active=invalid)
     with pytest.raises(ValueError, match="boolean mask"):
         opt.step(active={p: torch.ones(2)})
     assert not opt.state
+    torch.testing.assert_close(p, torch.ones_like(p))
 
 
 def test_optax_schedule_requires_peak_and_decay_requires_params():

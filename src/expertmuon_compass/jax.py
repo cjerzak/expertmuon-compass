@@ -28,7 +28,8 @@ def compass_factors(
 
     Supply the proposed descent direction before its minus sign and the current
     gradient. Inactive entries have two unit factors. row_strength is clipped
-    to [0, 1]. Setting either switch to False returns ones for that factor.
+    to [0, 1]. A NaN strength gives NaN radii for active, nonzero directions.
+    Setting either switch to False returns ones for that factor.
     """
     direction = jnp.asarray(direction, dtype=jnp.float32)
     gradient = jnp.asarray(gradient, dtype=jnp.float32)
@@ -39,7 +40,7 @@ def compass_factors(
         direction,
         gradient,
         mask,
-        row_strength,
+        jnp.asarray(row_strength, dtype=jnp.float32) if row_radius else 0.0,
         family_scaling,
         row_radius,
         xp=jnp,
@@ -103,6 +104,8 @@ def expert_muon_compass(
     update accepts active= as a pytree matching the matrix parameters, with a
     length-E boolean vector per packed family and a scalar per 2-D leaf.
     Omitting active treats every supplied gradient, including zeros, as routed.
+    Each returned update has its parameter's dtype, or its gradient's dtype
+    when params is omitted. Momentum and row variance use FP32.
     """
     _core.check_options(
         learning_rate,
@@ -117,6 +120,10 @@ def expert_muon_compass(
         tracer_type=jax.core.Tracer,
     )
     normuon = base == "normuon"
+    # Static coefficients supplied as FP64 arrays must also use FP32 matrix arithmetic.
+    momentum = float(momentum)
+    beta2 = float(beta2)
+    weight_decay = float(weight_decay)
 
     def output_rows(x):
         return x.swapaxes(-2, -1) if output_axis == -1 else x
@@ -191,6 +198,7 @@ def expert_muon_compass(
             raise ValueError("pass params to update when using weight decay")
         lr = learning_rate(state.count) if callable(learning_rate) else learning_rate
         strength = _core.row_strength(lr, peak_lr, row_radius)
+        lr = jnp.asarray(lr, dtype=jnp.float32)
         grads, tree = jax.tree.flatten(updates)
         empty = [None] * len(grads)
         weights = tree.flatten_up_to(params) if params is not None else empty
@@ -220,6 +228,7 @@ def expert_muon_compass(
             tree.unflatten(buffers),
             tree.unflatten(rows) if normuon else None,
         )
-        return tree.unflatten(deltas), next_state
+        targets = updates if params is None else params
+        return optax.tree.cast_like(tree.unflatten(deltas), targets), next_state
 
     return optax.GradientTransformationExtraArgs(init_fn, update_fn)

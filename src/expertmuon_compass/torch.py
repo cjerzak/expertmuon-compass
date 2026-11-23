@@ -1,6 +1,7 @@
 """PyTorch optimizer and Compass factors for an individual expert family."""
 
 import math
+from collections.abc import Mapping
 from contextlib import nullcontext
 
 import torch
@@ -27,7 +28,8 @@ def compass_factors(
 
     Supply the proposed descent direction before its minus sign and the current
     gradient. Inactive entries have two unit factors. row_strength is clipped
-    to [0, 1]. Setting either switch to False returns ones for that factor.
+    to [0, 1]. A NaN strength gives NaN radii for active, nonzero directions.
+    Setting either switch to False returns ones for that factor.
     """
     _core.check_family_shape(direction, gradient)
     mask = _active_mask(active, direction.shape[:1], direction.device)
@@ -102,7 +104,7 @@ class ExpertMuonCompass(Optimizer):
     the output features among the final two axes.
 
     The initial group lr is the default peak_lr for a scheduled row radius.
-    Supply a positive peak_lr when starting that schedule at zero.
+    Supply the intended peak_lr whenever warmup starts below the peak.
     row_radius="always" fixes its strength at one and "off" disables it.
     shared_nesterov=False selects heavy-ball momentum on shared matrices.
     base="normuon" uses the NorMuon direction and its per-row second moment.
@@ -201,6 +203,8 @@ class ExpertMuonCompass(Optimizer):
         Use a length-E mask for packed families and a scalar for a 2-D weight.
         A missing gradient always marks the corresponding weight inactive.
         """
+        if active is not None and not isinstance(active, Mapping):
+            raise TypeError("active must be a mapping from parameters to boolean routing masks")
         loss = None
         if closure is not None:
             with torch.enable_grad():
@@ -241,7 +245,7 @@ class ExpertMuonCompass(Optimizer):
                 gradients.append(p.grad.float())
         active = activity[0] if packed else torch.stack(activity)
         mask = active[:, None, None]
-        g = torch.where(mask, _batch(gradients), 0.0)
+        g = _batch(gradients).masked_fill(~mask, 0.0)
         buffers = [_buffer(self.state[p], "momentum_buffer", p) for p in params]
         previous = _batch(buffers)
         beta = group["momentum"]
@@ -251,7 +255,8 @@ class ExpertMuonCompass(Optimizer):
             momentum = previous.lerp(g, 1 - beta)
             source = g.lerp(momentum, beta) if nesterov else momentum
         else:
-            momentum = torch.where(mask, previous * beta + g, previous)
+            # Older MPS kernels write torch.where results incorrectly into transposed strides.
+            momentum = torch.where(mask, previous * beta + g, previous, out=g.new_empty(g.shape))
             source = g.add(momentum, alpha=beta) if nesterov else momentum
 
         transpose = group["output_axis"] == -1
@@ -287,7 +292,7 @@ class ExpertMuonCompass(Optimizer):
             )
             direction = direction * radius[:, None, None] * family[:, None, None]
         if not normuon:
-            direction = torch.where(mask, direction, 0.0)
+            direction = direction.masked_fill(~mask, 0.0)
         if transpose:
             direction = direction.mT
         updates = [direction] if packed else direction.unbind()
