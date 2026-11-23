@@ -31,6 +31,8 @@ def compass_factors(
     """
     _core.check_family_shape(direction, gradient)
     mask = _active_mask(active, direction.shape[:1], direction.device)
+    if isinstance(row_strength, torch.Tensor):
+        row_strength = row_strength.to(device=direction.device, dtype=torch.float32)
     # MPS has no float64 kernels. Only these per-expert scalars use float64.
     cast = torch.Tensor.float if direction.device.type == "mps" else torch.Tensor.double
     family, radius = _core.factors(
@@ -78,6 +80,19 @@ def _autocast_off(device):
     return torch.autocast(device, enabled=False) if supported else nullcontext()
 
 
+def _snapshot_peak_lr(group, *, from_checkpoint=False):
+    peak = group["peak_lr"]
+    if peak is None:
+        peak = group["lr"]
+    elif from_checkpoint and isinstance(peak, torch.Tensor) and peak is group["lr"]:
+        # Older checkpoints could share a tensor that the scheduler overwrote.
+        peak = group.get("initial_lr", peak)
+    peak = float(peak.detach() if isinstance(peak, torch.Tensor) else peak)
+    if group["row_radius"] == "scheduled" and not (math.isfinite(peak) and peak > 0):
+        raise ValueError("supply a positive peak_lr when starting at lr=0 with a scheduled radius")
+    return peak
+
+
 class ExpertMuonCompass(Optimizer):
     """Muon with Compass scaling on expert matrices and decoupled weight decay.
 
@@ -87,6 +102,7 @@ class ExpertMuonCompass(Optimizer):
     the output features among the final two axes.
 
     The initial group lr is the default peak_lr for a scheduled row radius.
+    Supply a positive peak_lr when starting that schedule at zero.
     row_radius="always" fixes its strength at one and "off" disables it.
     shared_nesterov=False selects heavy-ball momentum on shared matrices.
     base="normuon" uses the NorMuon direction and its per-row second moment.
@@ -131,7 +147,7 @@ class ExpertMuonCompass(Optimizer):
         try:
             if callable(group["lr"]):
                 raise ValueError("supply a scalar lr and use a PyTorch learning-rate scheduler")
-            group["peak_lr"] = _core.check_options(
+            _core.check_options(
                 group["lr"],
                 group["peak_lr"],
                 group["momentum"],
@@ -142,6 +158,7 @@ class ExpertMuonCompass(Optimizer):
                 group["row_radius"],
                 group["output_axis"],
             )
+            group["peak_lr"] = _snapshot_peak_lr(group)
             params = group["params"]
             if len(set(params)) != len(params):
                 raise ValueError("each parameter must appear only once in the optimizer")
@@ -159,6 +176,13 @@ class ExpertMuonCompass(Optimizer):
             raise
 
     def load_state_dict(self, state_dict):
+        state_dict = {
+            **state_dict,
+            "param_groups": [
+                {**group, "peak_lr": _snapshot_peak_lr(group, from_checkpoint=True)}
+                for group in state_dict["param_groups"]
+            ],
+        }
         super().load_state_dict(state_dict)
         # Optimizer.load_state_dict casts floating buffers to the parameter dtype.
         for group, saved in zip(self.param_groups, state_dict["param_groups"]):
@@ -268,8 +292,18 @@ class ExpertMuonCompass(Optimizer):
             direction = direction.mT
         updates = [direction] if packed else direction.unbind()
         momenta = [momentum] if packed else momentum.unbind()
+        if isinstance(lr, torch.Tensor):
+            lr = lr.to(direction)
+        step_size = -lr * scale
+        if group["weight_decay"]:
+            decay = torch.as_tensor(
+                1.0 - lr * group["weight_decay"], device=direction.device, dtype=direction.dtype
+            )
         for p, buffer, new, update, used in zip(params, buffers, momenta, updates, activity):
             buffer.copy_(new)
             if group["weight_decay"]:
-                p.mul_(torch.where(used[..., None, None], 1.0 - lr * group["weight_decay"], 1.0))
-            p.add_(update, alpha=-lr * scale)
+                p.mul_(torch.where(used[..., None, None], decay, 1.0))
+            if isinstance(step_size, torch.Tensor):
+                p.addcmul_(update, step_size)
+            else:
+                p.add_(update, alpha=step_size)

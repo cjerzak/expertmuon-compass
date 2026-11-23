@@ -16,6 +16,8 @@ jax = ["jax>=0.4.35", "optax>=0.2.5"]
 
 [project.urls]
 Paper = "https://arxiv.org/abs/2610.04140"
+Repository = "https://github.com/cjerzak/expertmuon-compass"
+Issues = "https://github.com/cjerzak/expertmuon-compass/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]
