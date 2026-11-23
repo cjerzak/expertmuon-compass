@@ -1,0 +1,138 @@
+# ExpertMuon-Compass
+
+ExpertMuon-Compass adjusts the length of each expert's Muon update using its alignment with the current gradient. One factor compares experts that perform the same projection in one layer. A second factor measures agreement across the output rows of each matrix and turns it into a single radius. Both multiply the entire update, preserving its direction. [Vaidya et al., 2026](https://arxiv.org/abs/2610.04140)
+
+## Install
+
+From this directory, install the backend you use. To install both, use `'.[torch,jax]'`.
+
+```sh
+python -m pip install '.[torch]'
+# or
+python -m pip install '.[jax]'
+```
+
+## PyTorch
+
+Each packed weight has shape `[experts, output, input]`. The router supplies the activity mask after gradient accumulation. This example trains four expert projections and a shared output head for one step.
+
+```python
+import torch
+from expertmuon_compass.torch import ExpertMuonCompass
+
+experts = torch.nn.Parameter(torch.randn(4, 8, 3) * 0.02)
+head = torch.nn.Linear(8, 1)
+optimizer = ExpertMuonCompass([experts], lr=0.00125)
+aux = torch.optim.AdamW(head.parameters(), lr=0.0003, betas=(0.9, 0.95))
+
+x = torch.randn(5, 3)
+route = torch.tensor([0, 0, 2, 1, 2])
+optimizer.zero_grad(set_to_none=True)
+aux.zero_grad(set_to_none=True)
+hidden = torch.bmm(experts[route], x.unsqueeze(-1)).squeeze(-1)
+loss = head(hidden).square().mean()
+loss.backward()
+torch.nn.utils.clip_grad_norm_([experts, *head.parameters()], max_norm=1.0)
+optimizer.step(active={experts: route.bincount(minlength=len(experts)) > 0})
+aux.step()
+```
+
+For a model with a separate module per expert, put the matching weights in one parameter group. Repeat for each layer and projection. PyTorch's `grad is None` marks an unused weight. A present gradient whose entries happen to be zero still participates. Ordinary 2-D weights in their own group use the base matrix update. Embeddings, the output head, biases, and normalization parameters can use native AdamW, following the Muon parameter grouping convention. [PyTorch Muon](https://docs.pytorch.org/docs/stable/generated/torch.optim.Muon.html) · [Original Muon](https://github.com/KellerJordan/Muon)
+
+```python
+optimizer = ExpertMuonCompass([
+    {"params": [e.up.weight for e in layer.experts], "expert_family": True},
+    {"params": [e.down.weight for e in layer.experts], "expert_family": True},
+    {"params": [layer.router.weight, layer.attention.weight]},
+], lr=0.00125)
+```
+
+Use PyTorch learning-rate schedulers and `state_dict()` as usual. A scheduled radius uses each group's initial learning rate as its peak. Set `peak_lr` explicitly for warmup or a schedule that starts below the peak.
+
+## JAX and Optax
+
+Use one 3-D pytree leaf per expert family. A 2-D leaf assigned to Compass gets the shared matrix update. For a Flax-style kernel stored as `[experts, input, output]`, set `output_axis=-1`. This example uses an Optax schedule, global gradient clipping, and a separate AdamW transformation for the output head. [Optax Muon](https://optax.readthedocs.io/en/latest/api/generated/optax.contrib.muon.html)
+
+```python
+import jax
+import jax.numpy as jnp
+import optax
+from expertmuon_compass.jax import expert_muon_compass
+
+params = {"experts": 0.02 * jax.random.normal(jax.random.key(0), (4, 3, 8)),
+          "head": jnp.ones((8, 1))}
+peak = 0.00125
+tx = optax.chain(
+    optax.clip_by_global_norm(1.0),
+    optax.partition(
+        {"matrix": expert_muon_compass(optax.cosine_decay_schedule(peak, 1000),
+                                       peak_lr=peak, output_axis=-1),
+         "aux": optax.adamw(0.0003, b2=0.95, weight_decay=0.01)},
+        {"experts": "matrix", "head": "aux"},
+        mask_compatible_extra_args=True,
+    ),
+)
+
+@jax.jit
+def step(params, state, x, route):
+    def loss(p):
+        hidden = jnp.einsum("bi,bio->bo", x, p["experts"][route])
+        return jnp.square(hidden @ p["head"]).mean()
+
+    grads = jax.grad(loss)(params)
+    used = jnp.bincount(route, length=params["experts"].shape[0]) > 0
+    updates, state = tx.update(grads, state, params, active={"experts": used, "head": True})
+    return optax.apply_updates(params, updates), state
+
+params, state = step(params, tx.init(params), jnp.ones((5, 3)), jnp.array([0, 0, 2, 1, 2]))
+```
+
+If your model stores individual expert weights as separate 2-D leaves, give all matching leaves one partition label and use `expert_muon_compass(peak, expert_family=True)` for that label. Use a separate label for each layer and projection. The optimizer batches those leaves and returns updates in the model's original pytree layout.
+
+The optional `active` pytree has a boolean vector for each packed family and a scalar for each 2-D leaf. Without it, all entries participate. With data-parallel training, count tokens across the same workers and microbatches used for the gradient. Family normalization needs the whole family. Supply complete families to each PyTorch optimizer, or use global JAX arrays with `jit`.
+
+## Update and options
+
+For the default Muon base, let `G` be the current gradient. Compass computes `M ← βM + G`, then orthogonalizes `G + βM` with five quintic Newton–Schulz iterations. Each active expert takes the step
+
+```text
+W ← (1 − lr × weight_decay) W − lr × c × α × 0.2 √max(out, in) × O
+```
+
+Here `O` is the orthogonalized direction. For the family factor `c`, take the positive part of each matrix cosine with `G`, add the score offset, divide by the active family mean, cap at one, and renormalize to mean one. For the radius `α`, compute the analogous capped row scores within each expert and interpolate them toward one as the learning rate falls. The radius is the Frobenius norm of the row-weighted direction divided by the original norm. A zero direction has radius one.
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `row_radius` | `"scheduled"` | Strength is `lr / peak_lr`, clipped to [0, 1]. `"always"` keeps strength at one throughout the LR schedule. `"off"` sets the radius to one. |
+| `family_scaling` | `True` | Set to `False` for radius-only updates. A singleton expert family also has family factor one. |
+| `shared_nesterov` | `True` | Nesterov on expert and shared matrices (N/N). Set to `False` for heavy-ball on shared matrices (N/H). |
+| `base` | `"muon"` | `"normuon"` measures alignment on the row-normalized NorMuon update, including its original shape scaling. |
+| `momentum`, `ns_steps`, `weight_decay` | `0.95`, `5`, `0.01` | Momentum coefficient, Newton–Schulz iteration count, and decoupled decay. `beta2=0.95` controls NorMuon's row second moment. |
+| `output_axis` | `-2` | Axis for output rows in weight storage. Use `-1` for input-by-output kernels. |
+
+An inactive Muon expert keeps its weight and momentum. With the NorMuon base, it takes the original zero-gradient momentum step with both Compass factors set to one and decay disabled. Both bases exclude inactive experts from the family means. [NorMuon reference implementation](https://github.com/zichongli5/NorMuon)
+
+Both backends also export `compass_factors(direction, gradient, active=..., row_strength=...)`. Pass one `[experts, output, input]` family and the proposed direction before the minus sign. The result is two vectors, `c` and `α`, which can be applied to another matrix optimizer as `(c * α)[:, None, None] * direction`.
+
+The paper used FP32 weights, gradients, matrix products, and optimizer state. This implementation keeps momentum and matrix arithmetic in FP32. Only the per-expert scalars for family normalization use FP64 where available. JAX follows the application's `jax_enable_x64` setting, and PyTorch uses FP32 on MPS. For paper-style CUDA precision in PyTorch, select `torch.set_float32_matmul_precision("highest")` in your training script.
+
+## Tests
+
+Run `python -m pip install -e '.[torch,jax]' pytest` and `python -m pytest` from a checkout. The suite checks both backends against five-step trajectories from the authors' FP32 implementation, including missing experts, active zero gradients, and both row schedules.
+
+## Citation
+
+If you use ExpertMuon-Compass, please cite the preprint. [arXiv:2610.04140](https://arxiv.org/abs/2610.04140)
+
+```bibtex
+@misc{vaidya2026expertmuoncompass,
+  title         = {{ExpertMuon-Compass}: Alignment-Guided Step Sizes for Mixture-of-Experts Training},
+  author        = {Omatharv Bharat Vaidya and Ashwin Vinod and Pedram Akbarian and
+                   Aditya Sai Ellendula and Connor T. Jerzak and Nhat Ho},
+  year          = {2026},
+  eprint        = {2610.04140},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.LG},
+  doi           = {10.48550/arXiv.2610.04140}
+}
+```
