@@ -10,9 +10,19 @@ COS_EPS = 1e-12
 
 
 def check_options(
-    learning_rate, peak_lr, momentum, ns_steps, weight_decay, base, beta2, row_radius, output_axis
+    learning_rate,
+    peak_lr,
+    momentum,
+    ns_steps,
+    weight_decay,
+    base,
+    beta2,
+    row_radius,
+    output_axis,
+    *,
+    tracer_type=(),
 ):
-    """Validate static optimizer settings and resolve the peak matrix rate."""
+    """Validate optimizer settings. Traced rates have a known shape and dtype."""
     if base not in ("muon", "normuon"):
         raise ValueError("base must be 'muon' or 'normuon'")
     if row_radius not in ("scheduled", "always", "off"):
@@ -26,25 +36,33 @@ def check_options(
             raise ValueError(f"{name} must be in [0, 1)")
     if not math.isfinite(weight_decay) or weight_decay < 0:
         raise ValueError("weight_decay must be finite and nonnegative")
+
+    def check_rate(value, name, *, positive):
+        if not isinstance(value, Real) and getattr(value, "ndim", None) != 0:
+            raise ValueError(f"{name} must be a real scalar")
+        if isinstance(value, tracer_type):
+            if value.dtype.kind == "c":
+                raise ValueError(f"{name} must be a real scalar")
+            return
+        number = float(value)
+        if not math.isfinite(number) or (number <= 0 if positive else number < 0):
+            bound = "positive" if positive else "nonnegative"
+            raise ValueError(f"{name} must be finite and {bound}")
+
     if not callable(learning_rate):
-        if not math.isfinite(learning_rate) or learning_rate < 0:
-            raise ValueError("learning rate must be finite and nonnegative")
+        check_rate(learning_rate, "learning rate", positive=False)
+    elif peak_lr is None and row_radius == "scheduled":
+        raise ValueError("supply peak_lr for a learning-rate schedule with a scheduled radius")
     if peak_lr is not None:
-        if not math.isfinite(peak_lr) or peak_lr <= 0:
-            raise ValueError("peak_lr must be finite and positive")
-        return peak_lr
-    if callable(learning_rate):
-        if row_radius == "scheduled":
-            raise ValueError("supply peak_lr for a learning-rate schedule with a scheduled radius")
-        return None
-    return learning_rate
+        check_rate(peak_lr, "peak_lr", positive=True)
 
 
 def row_strength(lr, peak_lr, row_radius):
-    if row_radius == "always":
-        return 1.0
-    if row_radius == "off" or not peak_lr:
+    if row_radius == "off":
         return 0.0
+    # A constant Optax rate is its own peak, including during a sweep under vmap.
+    if row_radius == "always" or peak_lr is None:
+        return 1.0
     return lr / peak_lr
 
 
@@ -87,10 +105,14 @@ def factors(direction, gradient, active, strength, family_scaling, row_radius, *
         # This interpolation is exact at either endpoint of the LR schedule.
         if isinstance(strength, Real):
             strength = max(0.0, min(1.0, strength))
-        elif getattr(strength, "ndim", None) == 0:
-            strength = strength.clip(0.0, 1.0)
         else:
-            raise ValueError("row_strength must be a scalar")
+            try:
+                ndim = strength.ndim
+            except AttributeError:
+                ndim = None
+            if ndim != 0:
+                raise ValueError("row_strength must be a scalar")
+            strength = strength.clip(0.0, 1.0)
         weights = (1.0 - strength) + strength * capped
         weighted_energy = (weights * weights * row_energy).sum(-1)
         radius = xp.where(

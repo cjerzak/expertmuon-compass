@@ -96,6 +96,7 @@ def expert_muon_compass(
 
     learning_rate accepts a scalar or a schedule of the zero-based step count.
     Supply peak_lr with a schedule, or choose row_radius="always" or "off".
+    Scalar rates and explicit peaks may be traced by jit or vmap.
     shared_nesterov=False selects heavy-ball momentum on shared matrices.
     base="normuon" uses the NorMuon direction and its per-row second moment.
 
@@ -103,7 +104,7 @@ def expert_muon_compass(
     length-E boolean vector per packed family and a scalar per 2-D leaf.
     Omitting active treats every supplied gradient, including zeros, as routed.
     """
-    peak_lr = _core.check_options(
+    _core.check_options(
         learning_rate,
         peak_lr,
         momentum,
@@ -113,6 +114,7 @@ def expert_muon_compass(
         beta2,
         row_radius,
         output_axis,
+        tracer_type=jax.core.Tracer,
     )
     normuon = base == "normuon"
 

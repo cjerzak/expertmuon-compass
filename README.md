@@ -47,7 +47,9 @@ optimizer = ExpertMuonCompass([
 ], lr=0.00125)
 ```
 
-Use PyTorch learning-rate schedulers and `state_dict()` as usual. A scheduled radius uses each group's initial learning rate as its peak. Set `peak_lr` explicitly for warmup or a schedule that starts below the peak.
+Use PyTorch learning-rate schedulers and `state_dict()` as usual. A scheduled radius uses a fixed copy of each group's initial learning rate as its peak. For warmup, pass the intended peak explicitly, for example `ExpertMuonCompass([experts], lr=0.0, peak_lr=0.00125)`. A scheduled radius starting at zero requires this positive peak.
+
+When loading an older checkpoint whose learning rate and peak were the same tensor, Compass uses the scheduler's saved `initial_lr` if available. If a manual schedule overwrote the only copy of the original peak, set `checkpoint["param_groups"][i]["peak_lr"]` to the known peak before loading.
 
 ## JAX and Optax
 
@@ -80,8 +82,9 @@ def step(params, state, x, route):
         return jnp.square(hidden @ p["head"]).mean()
 
     grads = jax.grad(loss)(params)
-    used = jnp.bincount(route, length=params["experts"].shape[0]) > 0
-    updates, state = tx.update(grads, state, params, active={"experts": used, "head": True})
+    active = jax.tree.map(lambda _: True, params)
+    active["experts"] = jnp.bincount(route, length=params["experts"].shape[0]) > 0
+    updates, state = tx.update(grads, state, params, active=active)
     return optax.apply_updates(params, updates), state
 
 params, state = step(params, tx.init(params), jnp.ones((5, 3)), jnp.array([0, 0, 2, 1, 2]))
@@ -89,7 +92,9 @@ params, state = step(params, tx.init(params), jnp.ones((5, 3)), jnp.array([0, 0,
 
 If your model stores individual expert weights as separate 2-D leaves, give all matching leaves one partition label and use `expert_muon_compass(peak, expert_family=True)` for that label. Use a separate label for each layer and projection. The optimizer batches those leaves and returns updates in the model's original pytree layout.
 
-The optional `active` pytree has a boolean vector for each packed family and a scalar for each 2-D leaf. Without it, all entries participate. With data-parallel training, count tokens across the same workers and microbatches used for the gradient. Family normalization needs the whole family. Supply complete families to each PyTorch optimizer, or use global JAX arrays with `jit`.
+With `mask_compatible_extra_args=True`, give `active` the full structure of `params`. Supply a boolean vector for each packed expert family, a boolean scalar for each separate matrix, and `True` for leaves assigned to AdamW. Omitting `active` makes every entry participate. For sweeps with `jit` or `vmap`, the learning rate and explicit peak can be finite scalar JAX arrays. Learning rates may be zero and explicit peaks must be positive.
+
+With data-parallel training, count tokens across the same workers and microbatches used for the gradient. Family normalization needs the whole family. Supply complete families to each PyTorch optimizer, or use global JAX arrays with `jit`.
 
 ## Update and options
 
