@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "Please cite the paper when using ExpertMuon-Compass."
+type: software
+title: ExpertMuon-Compass
+authors:
+  - name: ExpertMuon-Compass contributors
+preferred-citation:
+  type: article
+  title: "ExpertMuon-Compass: Alignment-Guided Step Sizes for Mixture-of-Experts Training"
+  authors:
+    - given-names: Omatharv Bharat
+      family-names: Vaidya
+    - given-names: Ashwin
+      family-names: Vinod
+    - given-names: Pedram
+      family-names: Akbarian
+    - given-names: Aditya Sai
+      family-names: Ellendula
+    - given-names: Connor T.
+      family-names: Jerzak
+    - given-names: Nhat
+      family-names: Ho
+  journal: arXiv
+  year: 2026
+  doi: 10.48550/arXiv.2610.04140
+  url: https://arxiv.org/abs/2610.04140
