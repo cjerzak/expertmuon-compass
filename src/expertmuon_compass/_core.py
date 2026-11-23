@@ -104,7 +104,8 @@ def factors(direction, gradient, active, strength, family_scaling, row_radius, *
         capped = (scores / scores.mean(-1)[..., None]).clip(None, 1.0)
         # This interpolation is exact at either endpoint of the LR schedule.
         if isinstance(strength, Real):
-            strength = max(0.0, min(1.0, strength))
+            # Keep NaN as the first operand so it propagates as in tensor.clip.
+            strength = min(max(strength, 0.0), 1.0)
         else:
             try:
                 ndim = strength.ndim
