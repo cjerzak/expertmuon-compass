@@ -31,7 +31,7 @@ from expertmuon_compass.torch import ExpertMuonCompass
 experts = torch.nn.Parameter(torch.randn(4, 8, 3) * 0.02)
 head = torch.nn.Linear(8, 1)
 optimizer = ExpertMuonCompass([experts], lr=0.00125)
-aux = torch.optim.AdamW(head.parameters(), lr=0.0003, betas=(0.9, 0.95))
+aux = torch.optim.AdamW(head.parameters(), lr=0.003, betas=(0.9, 0.95))
 
 x = torch.randn(5, 3)
 route = torch.tensor([0, 0, 2, 1, 2])
@@ -77,7 +77,7 @@ tx = optax.chain(
     optax.partition(
         {"matrix": expert_muon_compass(optax.cosine_decay_schedule(peak, 1000),
                                        peak_lr=peak, output_axis=-1),
-         "aux": optax.adamw(0.0003, b2=0.95, weight_decay=0.01)},
+         "aux": optax.adamw(0.003, b2=0.95, weight_decay=0.01)},
         {"experts": "matrix", "head": "aux"},
         mask_compatible_extra_args=True,
     ),
@@ -174,7 +174,7 @@ An inactive Muon expert keeps its weight and momentum. With the NorMuon base, it
 
 Both backends also export `compass_factors(direction, gradient, active=..., row_strength=...)`. Pass one `[experts, output, input]` family and the proposed direction before the minus sign. The result is two vectors, `c` and `α`, which can be applied to another matrix optimizer as `(c * α)[:, None, None] * direction`.
 
-The paper used FP32 weights, gradients, matrix products, and optimizer state. This implementation keeps momentum and matrix arithmetic in FP32. Only the per-expert scalars for family normalization use FP64 where available. JAX follows the application's `jax_enable_x64` setting, and PyTorch uses FP32 on MPS. For paper-style CUDA precision in PyTorch, select `torch.set_float32_matmul_precision("highest")` in your training script.
+The paper used FP32 weights, gradients, matrix products, and optimizer state. This implementation keeps momentum and matrix arithmetic in FP32. Its per-expert scalars for family normalization use FP64 where available, as in the paper. JAX follows the application's `jax_enable_x64` setting, and PyTorch uses FP32 on MPS. For paper-style CUDA precision in PyTorch, select `torch.set_float32_matmul_precision("highest")` in your training script.
 
 The Optax transformation returns each update in its parameter's dtype. When you omit `params` with `weight_decay=0`, each update takes its gradient's dtype.
 
