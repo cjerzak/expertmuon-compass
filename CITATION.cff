@@ -2,6 +2,8 @@ cff-version: 1.2.0
 message: "Please cite the paper when using ExpertMuon-Compass."
 type: software
 title: ExpertMuon-Compass
+version: "0.1.0rc1"
+license: MIT
 authors:
   - name: ExpertMuon-Compass contributors
 preferred-citation:

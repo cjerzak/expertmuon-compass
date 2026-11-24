@@ -22,14 +22,23 @@ def _active_mask(active, shape, device):
 
 
 def compass_factors(
-    direction, gradient, *, active=None, row_strength=1.0, family_scaling=True, row_radius=True
+    direction,
+    gradient,
+    *,
+    active=None,
+    row_strength=1.0,
+    family_scaling=True,
+    row_radius=True,
+    family_process_group=None,
 ):
     """Return FP32 vectors (family factor, scalar radius) for [experts, out, in].
 
     Supply the proposed descent direction before its minus sign and the current
     gradient. Inactive entries have two unit factors. row_strength is clipped
     to [0, 1]. A NaN strength gives NaN radii for active, nonzero directions.
-    Setting either switch to False returns ones for that factor.
+    Setting either switch to False returns ones for that factor. When ranks
+    own different experts, pass their process group on every rank to compute
+    both family means over all active experts.
     """
     _core.check_family_shape(direction, gradient)
     mask = _active_mask(active, direction.shape[:1], direction.device)
@@ -37,6 +46,11 @@ def compass_factors(
         row_strength = row_strength.to(device=direction.device, dtype=torch.float32)
     # MPS has no float64 kernels. Only these per-expert scalars use float64.
     cast = torch.Tensor.float if direction.device.type == "mps" else torch.Tensor.double
+
+    def sum_across_ranks(totals):
+        torch.distributed.all_reduce(totals, group=family_process_group)
+        return totals
+
     family, radius = _core.factors(
         direction.float(),
         gradient.float(),
@@ -46,6 +60,7 @@ def compass_factors(
         row_radius,
         xp=torch,
         family_cast=cast,
+        sum_across_ranks=sum_across_ranks if family_process_group is not None else None,
     )
     return family.float(), radius
 
@@ -60,6 +75,24 @@ def _orthogonalize(matrix, steps):
         gram = x @ x.mT
         x = a * x + (b * gram + c * (gram @ gram)) @ x
     return x.mT if tall else x
+
+
+def _orthogonalize_routed(matrix, steps, active):
+    # Boolean compaction has a data-dependent output shape. Keep the fixed
+    # batch during compilation and CUDA graph capture.
+    if torch.compiler.is_compiling():
+        return _orthogonalize(matrix, steps)
+    if matrix.is_cuda:
+        with torch.cuda.device(matrix.device):
+            if torch.cuda.is_current_stream_capturing():
+                return _orthogonalize(matrix, steps)
+    indices = active.nonzero().flatten()
+    if indices.numel() == matrix.size(0):
+        return _orthogonalize(matrix, steps)
+    direction = matrix.new_zeros(matrix.shape)
+    if indices.numel():
+        direction[indices] = _orthogonalize(matrix.index_select(0, indices), steps)
+    return direction
 
 
 def _buffer(state, key, like):
@@ -127,20 +160,20 @@ class ExpertMuonCompass(Optimizer):
         output_axis=-2,
         expert_family=False,
     ):
-        defaults = dict(
-            lr=lr,
-            momentum=momentum,
-            weight_decay=weight_decay,
-            ns_steps=ns_steps,
-            peak_lr=peak_lr,
-            row_radius=row_radius,
-            family_scaling=family_scaling,
-            shared_nesterov=shared_nesterov,
-            base=base,
-            beta2=beta2,
-            output_axis=output_axis,
-            expert_family=expert_family,
-        )
+        defaults = {
+            "lr": lr,
+            "momentum": momentum,
+            "weight_decay": weight_decay,
+            "ns_steps": ns_steps,
+            "peak_lr": peak_lr,
+            "row_radius": row_radius,
+            "family_scaling": family_scaling,
+            "shared_nesterov": shared_nesterov,
+            "base": base,
+            "beta2": beta2,
+            "output_axis": output_axis,
+            "expert_family": expert_family,
+        }
         super().__init__(params, defaults)
 
     def add_param_group(self, param_group):
@@ -148,7 +181,10 @@ class ExpertMuonCompass(Optimizer):
         group = self.param_groups[-1]
         try:
             if callable(group["lr"]):
-                raise ValueError("supply a scalar lr and use a PyTorch learning-rate scheduler")
+                # Keep the existing ValueError contract for invalid group learning rates.
+                raise ValueError(  # noqa: TRY004
+                    "supply a scalar lr and use a PyTorch learning-rate scheduler"
+                )
             _core.check_options(
                 group["lr"],
                 group["peak_lr"],
@@ -197,11 +233,13 @@ class ExpertMuonCompass(Optimizer):
                             )
 
     @torch.no_grad()
-    def step(self, closure=None, *, active=None):
+    def step(self, closure=None, *, active=None, family_process_group=None):
         """Take one step. active optionally maps parameters to boolean routing masks.
 
         Use a length-E mask for packed families and a scalar for a 2-D weight.
         A missing gradient always marks the corresponding weight inactive.
+        Pass family_process_group when the expert families are sharded across
+        that group. Each rank must visit the same families in the same order.
         """
         if active is not None and not isinstance(active, Mapping):
             raise TypeError("active must be a mapping from parameters to boolean routing masks")
@@ -224,14 +262,19 @@ class ExpertMuonCompass(Optimizer):
             params = group["params"]
             units = [params] if group["expert_family"] else ([p] for p in params)
             for unit in units:
-                if group["base"] == "muon":
+                if not unit:
+                    continue
+                expert = group["expert_family"] or unit[0].ndim == 3
+                process_group = family_process_group if expert and group["family_scaling"] else None
+                # Ranks with no routed experts still contribute to the two family means.
+                if group["base"] == "muon" and process_group is None:
                     unit = [p for p in unit if p.grad is not None]
                 if unit:
                     with _autocast_off(unit[0].device.type):
-                        self._step_matrices(unit, group, masks)
+                        self._step_matrices(unit, group, masks, process_group)
         return loss
 
-    def _step_matrices(self, params, group, masks):
+    def _step_matrices(self, params, group, masks, process_group):
         packed = params[0].ndim == 3
         expert = packed or group["expert_family"]
         activity = []
@@ -260,7 +303,11 @@ class ExpertMuonCompass(Optimizer):
             source = g.add(momentum, alpha=beta) if nesterov else momentum
 
         transpose = group["output_axis"] == -1
-        direction = _orthogonalize(source.mT if transpose else source, group["ns_steps"])
+        source = source.mT if transpose else source
+        if packed and not normuon and (params[0] in masks or params[0].grad is None):
+            direction = _orthogonalize_routed(source, group["ns_steps"], active)
+        else:
+            direction = _orthogonalize(source, group["ns_steps"])
         m, n = direction.shape[-2:]
         scale = 0.2 * math.sqrt(max(m, n))
         if normuon:
@@ -289,6 +336,7 @@ class ExpertMuonCompass(Optimizer):
                 row_strength=strength,
                 family_scaling=group["family_scaling"],
                 row_radius=group["row_radius"] != "off",
+                family_process_group=process_group,
             )
             direction = direction * radius[:, None, None] * family[:, None, None]
         if not normuon:

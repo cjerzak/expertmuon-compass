@@ -3,7 +3,6 @@
 import math
 from numbers import Integral, Real
 
-
 NS_COEFFICIENTS = (3.4445, -4.7750, 2.0315)
 SCORE_EPS = 1e-6
 COS_EPS = 1e-12
@@ -73,7 +72,18 @@ def check_family_shape(direction, gradient):
         )
 
 
-def factors(direction, gradient, active, strength, family_scaling, row_radius, *, xp, family_cast):
+def factors(
+    direction,
+    gradient,
+    active,
+    strength,
+    family_scaling,
+    row_radius,
+    *,
+    xp,
+    family_cast,
+    sum_across_ranks=None,
+):
     """Reduce within output rows, then across active experts of this one family."""
     ones = xp.ones_like(direction[:, 0, 0])
     family, radius = ones, ones
@@ -90,10 +100,14 @@ def factors(direction, gradient, active, strength, family_scaling, row_radius, *
         norm = family_cast(xp.sqrt(energy))
         grad_norm = family_cast(xp.sqrt(grad_energy.sum(-1)))
         scores = (dot / (norm * grad_norm + COS_EPS)).clip(0, None) + SCORE_EPS
-        count = active.sum().clip(1, None)
+        local_count = active.sum()
 
         def active_mean(values):
-            return (xp.where(active, values, 0.0).sum() / count).clip(SCORE_EPS, None)
+            total = xp.where(active, values, 0.0).sum()
+            count = local_count
+            if sum_across_ranks is not None:
+                total, count = sum_across_ranks(xp.stack((total, family_cast(count))))
+            return (total / count.clip(1, None)).clip(SCORE_EPS, None)
 
         capped = (scores / active_mean(scores)).clip(None, 1.0)
         family = xp.where(active, capped / active_mean(capped), 1.0)
