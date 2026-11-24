@@ -64,13 +64,13 @@ def test_paper_trajectory(backend, base, row_radius, output_axis):
     if output_axis == -1:
         initial = initial.swapaxes(-2, -1)
         gradients = gradients.swapaxes(-2, -1)
-    options = dict(
-        base=base,
-        row_radius=row_radius,
-        peak_lr=rates[0],
-        weight_decay=0.07,
-        output_axis=output_axis,
-    )
+    options = {
+        "base": base,
+        "row_radius": row_radius,
+        "peak_lr": rates[0],
+        "weight_decay": 0.07,
+        "output_axis": output_axis,
+    }
     if backend.startswith("torch"):
         torch = pytest.importorskip("torch")
         from expertmuon_compass.torch import ExpertMuonCompass
@@ -102,6 +102,7 @@ def test_paper_trajectory(backend, base, row_radius, output_axis):
         optax = pytest.importorskip("optax")
         import jax
         import jax.numpy as jnp
+
         from expertmuon_compass.jax import expert_muon_compass
 
         p = jnp.asarray(initial)
@@ -203,6 +204,7 @@ def test_jitted_partition_matches_native_adamw():
     optax = pytest.importorskip("optax")
     import jax
     import jax.numpy as jnp
+
     from expertmuon_compass.jax import expert_muon_compass
 
     p = {"expert": jnp.ones((3, 4, 2)), "shared": jnp.ones((4, 2)), "bias": jnp.ones(2)}
@@ -227,6 +229,7 @@ def test_jax_update_dtype_follows_each_parameter_or_gradient(expert_family):
     pytest.importorskip("optax")
     import jax
     import jax.numpy as jnp
+
     from expertmuon_compass.jax import expert_muon_compass
 
     dtypes = [jnp.bfloat16, jnp.float16, jnp.float32]
@@ -258,6 +261,7 @@ def test_jax_bfloat16_scan(composition):
     optax = pytest.importorskip("optax")
     import jax
     import jax.numpy as jnp
+
     from expertmuon_compass.jax import expert_muon_compass
 
     params = jnp.zeros((2, 3, 4), dtype=jnp.bfloat16)
@@ -280,11 +284,75 @@ def test_jax_bfloat16_scan(composition):
     assert float(weights[0, 0, 0]) < 0
 
 
+def test_multisteps_routing_union_matches_two_full_batches():
+    optax = pytest.importorskip("optax")
+    import jax
+    import jax.numpy as jnp
+
+    from expertmuon_compass.jax import expert_muon_compass
+
+    params = {"experts": jnp.ones((3, 2, 2)), "head": jnp.ones(2)}
+    tx = optax.partition(
+        {"matrix": expert_muon_compass(0.02), "aux": optax.adamw(0.003)},
+        {"experts": "matrix", "head": "aux"},
+        mask_compatible_extra_args=True,
+    )
+    accum_tx = optax.MultiSteps(tx, every_k_schedule=2)
+    accum_state = accum_tx.init(params)
+    routed = jnp.zeros(3, dtype=bool)
+    expected, full_state = params, tx.init(params)
+
+    @jax.jit
+    def microstep(p, state, routed, grads, used):
+        routed = routed | used
+        delta, state = accum_tx.update(grads, state, p, active={"experts": routed, "head": True})
+        routed = jnp.where(accum_tx.has_updated(state), False, routed)
+        return optax.apply_updates(p, delta), state, routed
+
+    for first, second in ((0, 1), (2, 2)):
+        full_mask = (jnp.arange(3) == first) | (jnp.arange(3) == second)
+        micrograds = []
+        for expert in (first, second):
+            used = jnp.arange(3) == expert
+            g = {"experts": used[:, None, None] * jnp.eye(2), "head": jnp.ones(2)}
+            micrograds.append(g)
+            params, accum_state, routed = microstep(params, accum_state, routed, g, used)
+        mean = jax.tree.map(lambda x, y: (x + y) / 2, *micrograds)
+        delta, full_state = tx.update(
+            mean, full_state, expected, active={"experts": full_mask, "head": True}
+        )
+        expected = optax.apply_updates(expected, delta)
+        for key in expected:
+            np.testing.assert_allclose(params[key], expected[key], rtol=1e-6, atol=1e-7)
+        np.testing.assert_array_equal(routed, jnp.zeros_like(routed))
+
+
+def test_packed_muon_orthogonalizes_only_routed_matrices(monkeypatch):
+    torch = pytest.importorskip("torch")
+    from expertmuon_compass import torch as compass
+
+    batch_sizes = []
+    orthogonalize = compass._orthogonalize
+
+    def record(matrix, steps):
+        batch_sizes.append(matrix.size(0))
+        return orthogonalize(matrix, steps)
+
+    monkeypatch.setattr(compass, "_orthogonalize", record)
+    p = torch.nn.Parameter(torch.zeros(16, 3, 2))
+    opt = compass.ExpertMuonCompass([p])
+    p.grad = torch.ones_like(p)
+    for count in (16, 1, 0):
+        opt.step(active={p: torch.arange(16) < count})
+    assert batch_sizes == [16, 1]
+
+
 @pytest.mark.parametrize("base", ["muon", "normuon"])
 def test_jax_separate_leaf_families(base):
     optax = pytest.importorskip("optax")
     import jax
     import jax.numpy as jnp
+
     from expertmuon_compass.jax import expert_muon_compass
 
     initial, gradients, masks, _ = training_data()
@@ -334,6 +402,7 @@ def test_invalid_groups_and_masks():
 def test_optax_schedule_requires_peak_and_decay_requires_params():
     pytest.importorskip("optax")
     import jax.numpy as jnp
+
     from expertmuon_compass.jax import expert_muon_compass
 
     with pytest.raises(ValueError, match="peak_lr"):

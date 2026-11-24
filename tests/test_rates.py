@@ -42,6 +42,13 @@ def test_torch_fullgraph_step_reads_the_current_tensor_rate():
     rate.fill_(0.01)
     step()
     assert not torch.equal(p, before)
+    before = p.detach().clone()
+    used = torch.tensor([False])
+    step(active={p: used})
+    torch.testing.assert_close(p, before, atol=0, rtol=0)
+    used.fill_(True)
+    step(active={p: used})
+    assert not torch.equal(p, before)
 
 
 def test_torch_tensor_rate_ratio_uses_its_original_precision():
@@ -119,6 +126,7 @@ def test_jax_traced_rates_match_eager_updates(mode):
     pytest.importorskip("optax")
     import jax
     import jax.numpy as jnp
+
     from expertmuon_compass.jax import expert_muon_compass
 
     p = jnp.zeros((1, 2, 2))
@@ -148,6 +156,7 @@ def test_jax_validates_concrete_rates_and_traced_shapes():
     pytest.importorskip("optax")
     import jax
     import jax.numpy as jnp
+
     from expertmuon_compass.jax import expert_muon_compass
 
     for lr in (-1.0, float("nan")):

@@ -9,7 +9,7 @@ import optax
 
 from . import _core
 
-__all__ = ["expert_muon_compass", "compass_factors"]
+__all__ = ["compass_factors", "expert_muon_compass"]
 
 
 def _active_mask(active, shape):
@@ -104,6 +104,8 @@ def expert_muon_compass(
     update accepts active= as a pytree matching the matrix parameters, with a
     length-E boolean vector per packed family and a scalar per 2-D leaf.
     Omitting active treats every supplied gradient, including zeros, as routed.
+    When accumulating gradients, pass the union of all routing masks for the
+    optimizer step. Optax MultiSteps only forwards the current extra arguments.
     Each returned update has its parameter's dtype, or its gradient's dtype
     when params is omitted. Momentum and row variance use FP32.
     """
