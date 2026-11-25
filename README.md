@@ -4,7 +4,15 @@ ExpertMuon-Compass adjusts the length of each expert's Muon update using its ali
 
 ## Install
 
-From this directory, install the backend you use. To install both, use `'.[torch,jax]'`.
+Reviewers with access to the private GitHub repository can install the tagged candidate using their usual Git credentials. Select the backend you use.
+
+```sh
+python -m pip install 'expertmuon-compass[torch] @ git+https://github.com/cjerzak/expertmuon-compass.git@v0.1.0rc1'
+# or
+python -m pip install 'expertmuon-compass[jax] @ git+https://github.com/cjerzak/expertmuon-compass.git@v0.1.0rc1'
+```
+
+From a checkout, install the local code. To install both backends, use `'.[torch,jax]'`.
 
 ```sh
 python -m pip install '.[torch]'
@@ -23,7 +31,7 @@ from expertmuon_compass.torch import ExpertMuonCompass
 experts = torch.nn.Parameter(torch.randn(4, 8, 3) * 0.02)
 head = torch.nn.Linear(8, 1)
 optimizer = ExpertMuonCompass([experts], lr=0.00125)
-aux = torch.optim.AdamW(head.parameters(), lr=0.0003, betas=(0.9, 0.95))
+aux = torch.optim.AdamW(head.parameters(), lr=0.003, betas=(0.9, 0.95))
 
 x = torch.randn(5, 3)
 route = torch.tensor([0, 0, 2, 1, 2])
@@ -69,7 +77,7 @@ tx = optax.chain(
     optax.partition(
         {"matrix": expert_muon_compass(optax.cosine_decay_schedule(peak, 1000),
                                        peak_lr=peak, output_axis=-1),
-         "aux": optax.adamw(0.0003, b2=0.95, weight_decay=0.01)},
+         "aux": optax.adamw(0.003, b2=0.95, weight_decay=0.01)},
         {"experts": "matrix", "head": "aux"},
         mask_compatible_extra_args=True,
     ),
@@ -94,6 +102,27 @@ If your model stores individual expert weights as separate 2-D leaves, give all 
 
 With `mask_compatible_extra_args=True`, give `active` the full structure of `params`. Supply a boolean vector for each packed expert family, a boolean scalar for each separate matrix, and `True` for leaves assigned to AdamW. Omitting `active` makes every entry participate. For sweeps with `jit` or `vmap`, the learning rate and explicit peak can be finite scalar JAX arrays. Learning rates may be zero and explicit peaks must be positive.
 
+### Accumulating microbatches in Optax
+
+`optax.MultiSteps` accumulates gradients and forwards the current call's extra arguments. An expert routed only in the first microbatch still needs its update when the window closes. Carry the union of the routing masks alongside the optimizer state, and clear it after each applied step. The example uses the `tx` and `params` above.
+
+```python
+accum_tx = optax.MultiSteps(tx, every_k_schedule=2)
+accum_state = accum_tx.init(params)
+routed = jnp.zeros(params["experts"].shape[0], dtype=bool)
+
+@jax.jit
+def microstep(params, state, routed, grads, route):
+    used = jnp.bincount(route, length=routed.size) > 0
+    routed = routed | used
+    delta, state = accum_tx.update(grads, state, params,
+                                   active={"experts": routed, "head": True})
+    routed = jnp.where(accum_tx.has_updated(state), False, routed)
+    return optax.apply_updates(params, delta), state, routed
+```
+
+Call `microstep` with each microbatch's gradients and routes. Keep one mask per packed family when different layers have different routes.
+
 ## Distributed training
 
 With PyTorch `DistributedDataParallel`, every replica needs the same activity mask for a packed expert weight. Sum the routing counts over the same microbatches and data-parallel ranks as the gradient. Here `microbatch_routes` contains this replica's expert indices for the current optimizer step.
@@ -108,7 +137,15 @@ dist.all_reduce(counts, group=ddp_model.process_group)
 optimizer.step(active={experts: counts > 0})
 ```
 
-Family normalization also needs every expert for the same layer and projection. Supply the whole family to each PyTorch optimizer. If you split a family across expert-parallel ranks, each rank normalizes its local subset. A single expert per rank gives a family factor of one.
+When expert-parallel ranks own different experts from a family, pass their process group to the PyTorch optimizer. Each rank supplies its local parameters and routing mask. Compass sums the active scores and counts across the group for each of the two family means. Matrices and momentum stay with their owners.
+
+```python
+optimizer.step(active={local_experts: local_counts > 0}, family_process_group=expert_group)
+```
+
+Every member of `expert_group` must own at least one expert from each participating family and visit those families in the same order, including on steps when its local experts received no tokens. Use a process group that supports the parameter device, such as Gloo on CPU or NCCL on CUDA. Pass `dist.group.WORLD` if the entire world shards those families. For replicated DDP weights, the routing-count example above is sufficient. Omitting `family_process_group` computes family means locally.
+
+With a packed Muon family and an explicit routing mask, eager PyTorch runs Newton–Schulz only on the active matrices. Compacting the batch reads the active count and can synchronize an accelerator. Compiled steps and CUDA graph capture use a fixed batch shape. NorMuon also uses the full batch because an inactive expert can still take a momentum step.
 
 In JAX, pass global arrays to `jax.jit`. For packed families, sharding the expert axis with `PartitionSpec("experts", None, None)` works with either automatic or explicit mesh axes. Use automatic sharding when splitting matrix rows or columns. Explicit sharding of those dimensions can raise `ShardingTypeError` in the Newton–Schulz products.
 
@@ -137,7 +174,7 @@ An inactive Muon expert keeps its weight and momentum. With the NorMuon base, it
 
 Both backends also export `compass_factors(direction, gradient, active=..., row_strength=...)`. Pass one `[experts, output, input]` family and the proposed direction before the minus sign. The result is two vectors, `c` and `α`, which can be applied to another matrix optimizer as `(c * α)[:, None, None] * direction`.
 
-The paper used FP32 weights, gradients, matrix products, and optimizer state. This implementation keeps momentum and matrix arithmetic in FP32. Only the per-expert scalars for family normalization use FP64 where available. JAX follows the application's `jax_enable_x64` setting, and PyTorch uses FP32 on MPS. For paper-style CUDA precision in PyTorch, select `torch.set_float32_matmul_precision("highest")` in your training script.
+The paper used FP32 weights, gradients, matrix products, and optimizer state. This implementation keeps momentum and matrix arithmetic in FP32. Its per-expert scalars for family normalization use FP64 where available, as in the paper. JAX follows the application's `jax_enable_x64` setting, and PyTorch uses FP32 on MPS. For paper-style CUDA precision in PyTorch, select `torch.set_float32_matmul_precision("highest")` in your training script.
 
 The Optax transformation returns each update in its parameter's dtype. When you omit `params` with `weight_decay=0`, each update takes its gradient's dtype.
 
