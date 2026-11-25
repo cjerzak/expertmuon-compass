@@ -1,15 +1,19 @@
 # ExpertMuon-Compass
 
+[![arXiv](https://img.shields.io/badge/arXiv-2610.04140-b31b1b.svg)](https://arxiv.org/abs/2610.04140) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 ExpertMuon-Compass adjusts the length of each expert's Muon update using its alignment with the current gradient. One factor compares experts that perform the same projection in one layer. A second factor measures agreement across the output rows of each matrix and turns it into a single radius. Both multiply the entire update, preserving its direction. [Vaidya et al., 2026](https://arxiv.org/abs/2610.04140)
+
+This repository contains the optimizer. The training code and per-seed results behind the paper's experiments are in the paper's supplementary material. The [project page](https://neuristemic.ai/expertmuon-compass/) gives an illustrated overview of the method. For a short sample run on a laptop, see [`examples/sample_run.ipynb`](examples/sample_run.ipynb).
 
 ## Install
 
-Reviewers with access to the private GitHub repository can install the tagged candidate using their usual Git credentials. Select the backend you use.
+Install the backend you use straight from GitHub.
 
 ```sh
-python -m pip install 'expertmuon-compass[torch] @ git+https://github.com/cjerzak/expertmuon-compass.git@v0.1.0rc1'
+python -m pip install 'expertmuon-compass[torch] @ git+https://github.com/cjerzak/expertmuon-compass.git'
 # or
-python -m pip install 'expertmuon-compass[jax] @ git+https://github.com/cjerzak/expertmuon-compass.git@v0.1.0rc1'
+python -m pip install 'expertmuon-compass[jax] @ git+https://github.com/cjerzak/expertmuon-compass.git'
 ```
 
 From a checkout, install the local code. To install both backends, use `'.[torch,jax]'`.
@@ -148,6 +152,16 @@ Every member of `expert_group` must own at least one expert from each participat
 With a packed Muon family and an explicit routing mask, eager PyTorch runs Newton–Schulz only on the active matrices. Compacting the batch reads the active count and can synchronize an accelerator. Compiled steps and CUDA graph capture use a fixed batch shape. NorMuon also uses the full batch because an inactive expert can still take a momentum step.
 
 In JAX, pass global arrays to `jax.jit`. For packed families, sharding the expert axis with `PartitionSpec("experts", None, None)` works with either automatic or explicit mesh axes. Use automatic sharding when splitting matrix rows or columns. Explicit sharding of those dimensions can raise `ShardingTypeError` in the Newton–Schulz products.
+
+## Settings from the paper
+
+| Parameters | Optimizer | Setting in the paper |
+| --- | --- | --- |
+| Expert matrices, one family per layer and projection | Compass | Peak rate tuned over three values for each model and budget. The selected rates were 0.00075 to 0.0025. Momentum 0.95, weight decay 0.01. |
+| Attention and router matrices | Compass, base matrix update | The same rate, momentum and decay as the experts. |
+| Embeddings, untied output head, biases, normalization | AdamW | Peak rate 0.003, betas (0.9, 0.95), weight decay 0.01. |
+
+Every learning rate follows one cosine decay from its peak to zero, without warmup. Gradients are clipped to a global norm of one, and all arithmetic is FP32. The router balances expert load with auxiliary-loss-free bias updates, which are separate from the optimizer. With `base="normuon"`, the paper used NorMuon's own rate scale (0.00566 to 0.016).
 
 ## Update and options
 
