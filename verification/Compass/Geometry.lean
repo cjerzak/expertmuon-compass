@@ -31,6 +31,56 @@ theorem all_negative {G O : E → Block (Fin m) (Fin n)} {ζ ε : ℝ}
   unfold family mass capped
   simp [he.ne']
 
+def fraction (S : Finset E) : ℝ := S.card / (Fintype.card E : ℝ)
+
+/-- If a fraction q of the scores are at least ε + d, their contribution
+survives both averaging and capping. The factor q appears twice. -/
+theorem mass_of_subset {x : E → ℝ} {ε d : ℝ} (hx : ∀ i, ε ≤ x i) (hd : 0 ≤ d)
+    (S : Finset E) (hS : ∀ i ∈ S, ε + d ≤ x i) :
+    ε + d * fraction S ^ 2 ≤ mass x := by
+  classical
+  let w := fun i => if i ∈ S then (1 : ℝ) else 0
+  have hw : avg w = fraction S := by simp [avg, w, fraction]
+  have hq : fraction S ∈ Set.Icc (0 : ℝ) 1 := by
+    rw [← hw]
+    exact ⟨avg_nonneg fun i => by simp [w]; split <;> simp,
+      avg_le fun i => by simp [w]; split <;> simp⟩
+  have h (i) : ε + d * w i ≤ x i := by
+    by_cases hi : i ∈ S
+    · simpa [w, hi] using hS i hi
+    · simpa [w, hi] using hx i
+  have hm := avg_mono h
+  rw [avg_add, avg_const, avg_mul, hw] at hm
+  have hc (i) : ε + (d * fraction S) * w i ≤ capped x i := by
+    by_cases hi : i ∈ S
+    · simp only [w, hi, ↓reduceIte, mul_one]
+      exact le_min ((add_le_add_right (mul_le_of_le_one_right hd hq.2) ε).trans (hS i hi)) hm
+    · simp only [w, hi, ↓reduceIte, mul_zero, add_zero]
+      exact capped_ge hx i
+  have hu := avg_mono hc
+  rw [avg_add, avg_const, avg_mul, hw, mul_assoc, ← sq] at hu
+  exact hu
+
+/-- Quantitative attenuation for nonpositive alignment. This concerns the
+proposed direction before decoupled decay. S can be any subset of peers. -/
+theorem attenuation [NeZero m] {G O : E → Block (Fin m) (Fin n)} {s τ l ζ ε d : ℝ}
+    (hs : 0 ≤ s) (hl : l ∈ Set.Icc (0 : ℝ) 1) (hζ : 0 < ζ) (he : 0 < ε) (hd : 0 ≤ d)
+    (e : E) (h : ⟪O e, G e⟫ ≤ 0) (S : Finset E)
+    (hS : ∀ i ∈ S, ε + d ≤ matrixScores ζ ε O G i) :
+    let u := ε / (ε + d * fraction S ^ 2)
+    family (matrixScores ζ ε O G) e ≤ u ∧
+      ‖compass s τ l ζ ε O G e‖ ≤ (s * u) * ‖O e‖ := by
+  intro u
+  have hx (i) : ε ≤ matrixScores ζ ε O G i := score_ge _ _ _ _
+  have hc : family (matrixScores ζ ε O G) e ≤ u := by
+    rw [negative_alignment hζ ε e h]
+    exact div_le_div_of_nonneg_left he.le (by positivity) (mass_of_subset hx hd S hS)
+  refine ⟨hc, ?_⟩
+  rw [compass, update, norm_smul, Real.norm_of_nonneg (mul_nonneg hs (family_pos he hx e).le)]
+  exact mul_le_mul (mul_le_mul_of_nonneg_left hc hs)
+    (phi_bound τ (weight_in_unit he (fun i => score_ge _ _ _ _) hl) (O e))
+    (norm_nonneg _) (mul_nonneg hs ((family_pos he hx e).le.trans hc))
+
 theorem scale_svd {X U : Mat m n} {d : Fin n → ℝ} {V : Mat n n}
     (h : SciLean.LinearAlgebra.IsSVD X U d V) {c : ℝ} (hc : 0 < c) :
     SciLean.LinearAlgebra.IsSVD (c • X) U (fun i => c * d i) V := by
