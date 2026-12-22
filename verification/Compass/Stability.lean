@@ -1,6 +1,6 @@
 module
 
-public import Compass.Radius
+public import Compass.AboveFloor
 
 /-! The perturbation bound for one fixed nonempty family of active experts.
 Scores may depend on the same gradient as the directions. No independence assumption
@@ -78,33 +78,40 @@ theorem weight_in_unit {x : R → ℝ} {ε l : ℝ} (he : 0 < ε)
     weight l x i ∈ Set.Icc (0 : ℝ) 1 :=
   ⟨(weight_range he hx hl i).1.le, (weight_range he hx hl i).2.2⟩
 
+/-- A common radius bound for the pairs in this particular family. -/
+def RadiusBound (τ L : ℝ) (O O' : E → Block R C) :=
+  ∀ e (h : R → ℝ), (∀ i, h i ∈ Set.Icc (0 : ℝ) 1) →
+    ‖phi τ h (O e) - phi τ h (O' e)‖ ≤ L * ‖O e - O' e‖
+
 /-- A version with arbitrary upper and lower bounds, useful for composing estimates.
 The index type E must be the same on both sides. -/
-theorem stability_of_bounds {s τ l ε A B M dO da db : ℝ}
+theorem stability_of_bounds {L s τ l ε A B M dO da db : ℝ}
     {a a' : E → ℝ} {b b' : E → R → ℝ} {O O' : E → Block R C}
     (hs : 0 ≤ s) (hl : l ∈ Set.Icc (0 : ℝ) 1) (he : 0 < ε)
     (ha : ∀ e, ε ≤ a e) (ha' : ∀ e, ε ≤ a' e)
     (hb : ∀ e i, ε ≤ b e i) (hb' : ∀ e i, ε ≤ b' e i)
+    (hL : 0 ≤ L) (hφ : RadiusBound τ L O O')
     (hA : 0 < A) (hA' : A ≤ mass a) (hB : 0 < B) (hB' : ∀ e, B ≤ avg (b e))
     (hM : ∀ e, ‖O' e‖ ≤ M) (hO : ∀ e, ‖O e - O' e‖ ≤ dO)
     (hda : ∀ e, |a e - a' e| ≤ da) (hdb : ∀ e i, |b e i - b' e i| ≤ db) :
     avg (fun e => ‖update s τ l a b O e - update s τ l a' b' O' e‖) ≤
-      s * (2 * dO + 2 * M * da / A + 2 * l * M * db / B) := by
+      s * (L * dO + 2 * M * da / A + 2 * l * M * db / B) := by
   obtain ⟨e₀⟩ := ‹Nonempty E›
   obtain ⟨i₀⟩ := ‹Nonempty R›
   have hm : 0 ≤ M := (norm_nonneg _).trans (hM e₀)
   have hd : 0 ≤ db := (abs_nonneg _).trans (hdb e₀ i₀)
   have hn : 0 ≤ 2 * l * db / B :=
     div_nonneg (mul_nonneg (mul_nonneg (by norm_num) hl.1) hd) hB.le
-  let D := 2 * dO + (2 * l * db / B) * M
+  let D := L * dO + (2 * l * db / B) * M
   have hpoint : ∀ e, ‖update s τ l a b O e - update s τ l a' b' O' e‖ ≤
       (s * D) * family a e + (s * M) * |family a e - family a' e| := by
     intro e
     apply scaled_error hs (family_pos he ha e).le
     · have hrow := weight_error he (hb' e) hl.1 hB (hB' e) (hdb e)
-      exact (radius_map_error τ (weight_in_unit he (hb e) hl) hn hrow (O e) (O' e)).trans
-        (add_le_add (mul_le_mul_of_nonneg_left (hO e) (by norm_num))
-          (mul_le_mul_of_nonneg_left (hM e) hn))
+      exact (norm_sub_le_norm_sub_add_norm_sub _ (phi τ (weight l (b e)) (O' e)) _).trans
+        (add_le_add ((hφ e _ (weight_in_unit he (hb e) hl)).trans
+          (mul_le_mul_of_nonneg_left (hO e) hL))
+          ((phi_weight_error τ hn hrow (O' e)).trans (mul_le_mul_of_nonneg_left (hM e) hn)))
     · exact (phi_bound τ (weight_in_unit he (hb' e) hl) (O' e)).trans (hM e)
   refine (avg_mono hpoint).trans ?_
   rw [avg_add, avg_mul, avg_mul, family_avg he ha]
@@ -115,17 +122,18 @@ theorem stability_of_bounds {s τ l ε A B M dO da db : ℝ}
   ring
 
 /-- The stronger bound with the actual finite maxima and minima, for generic scores. -/
-theorem stability {s τ l ε : ℝ} {a a' : E → ℝ} {b b' : E → R → ℝ}
+theorem stability_of_lipschitz {L s τ l ε : ℝ} {a a' : E → ℝ} {b b' : E → R → ℝ}
     (hs : 0 ≤ s) (hl : l ∈ Set.Icc (0 : ℝ) 1) (he : 0 < ε)
     (ha : ∀ e, ε ≤ a e) (ha' : ∀ e, ε ≤ a' e)
-    (hb : ∀ e i, ε ≤ b e i) (hb' : ∀ e i, ε ≤ b' e i) (O O' : E → Block R C) :
+    (hb : ∀ e i, ε ≤ b e i) (hb' : ∀ e i, ε ≤ b' e i) (O O' : E → Block R C)
+    (hL : 0 ≤ L) (hφ : RadiusBound τ L O O') :
     ε ≤ minMass a a' ∧ ε ≤ minRowMean b b' ∧
     avg (fun e => ‖update s τ l a b O e - update s τ l a' b' O' e‖) ≤
-      s * (2 * deltaO O O' + 2 * maximumNorm O' * deltaA a a' / minMass a a' +
+      s * (L * deltaO O O' + 2 * maximumNorm O' * deltaA a a' / minMass a a' +
         2 * l * maximumNorm O' * deltaB b b' / minRowMean b b') := by
   have hA : ε ≤ minMass a a' := le_min (mass_ge ha) (mass_ge ha')
   have hB : ε ≤ minRowMean b b' := le_low fun e => le_min (le_avg (hb e)) (le_avg (hb' e))
-  refine ⟨hA, hB, stability_of_bounds hs hl he ha ha' hb hb' (he.trans_le hA)
+  refine ⟨hA, hB, stability_of_bounds hs hl he ha ha' hb hb' hL hφ (he.trans_le hA)
     (min_le_left _ _) (he.trans_le hB) ?_ ?_ ?_ ?_ ?_⟩
   · exact fun e => (low_le (fun j => min (avg (b j)) (avg (b' j))) e).trans (min_le_left _ _)
   · exact le_high (fun e => ‖O' e‖)
@@ -134,6 +142,32 @@ theorem stability {s τ l ε : ℝ} {a a' : E → ℝ} {b b' : E → R → ℝ}
   · intro e i
     exact (le_high (fun j => |b e j - b' e j|) i).trans
       (le_high (fun k => high fun j => |b k j - b' k j|) e)
+
+/-- Uniform guarantee including the floor region. -/
+theorem stability {s τ l ε : ℝ} {a a' : E → ℝ} {b b' : E → R → ℝ}
+    (hs : 0 ≤ s) (hl : l ∈ Set.Icc (0 : ℝ) 1) (he : 0 < ε)
+    (ha : ∀ e, ε ≤ a e) (ha' : ∀ e, ε ≤ a' e)
+    (hb : ∀ e i, ε ≤ b e i) (hb' : ∀ e i, ε ≤ b' e i) (O O' : E → Block R C) :
+    ε ≤ minMass a a' ∧ ε ≤ minRowMean b b' ∧
+    avg (fun e => ‖update s τ l a b O e - update s τ l a' b' O' e‖) ≤
+      s * (2 * deltaO O O' + 2 * maximumNorm O' * deltaA a a' / minMass a a' +
+        2 * l * maximumNorm O' * deltaB b b' / minRowMean b b') :=
+  stability_of_lipschitz hs hl he ha ha' hb hb' O O' (by norm_num)
+    (fun _ _ hh => phi_lipschitz τ hh _ _)
+
+/-- The improved guarantee applies without a floor, and also whenever each
+nonzero input meets the floor. Zero directions are allowed on either side. -/
+theorem stability_above_floor {s τ l ε : ℝ} {a a' : E → ℝ} {b b' : E → R → ℝ}
+    (hs : 0 ≤ s) (hl : l ∈ Set.Icc (0 : ℝ) 1) (he : 0 < ε)
+    (ha : ∀ e, ε ≤ a e) (ha' : ∀ e, ε ≤ a' e)
+    (hb : ∀ e i, ε ≤ b e i) (hb' : ∀ e i, ε ≤ b' e i) (O O' : E → Block R C)
+    (hx : ∀ e, O e = 0 ∨ τ ≤ ‖O e‖) (hy : ∀ e, O' e = 0 ∨ τ ≤ ‖O' e‖) :
+    ε ≤ minMass a a' ∧ ε ≤ minRowMean b b' ∧
+    avg (fun e => ‖update s τ l a b O e - update s τ l a' b' O' e‖) ≤
+      s * (Real.sqrt (4 / 3) * deltaO O O' + 2 * maximumNorm O' * deltaA a a' / minMass a a' +
+        2 * l * maximumNorm O' * deltaB b b' / minRowMean b b') :=
+  stability_of_lipschitz hs hl he ha ha' hb hb' O O' (by positivity)
+    (fun e _ hh => phi_untruncated hh (hx e) (hy e))
 
 /-- The paper's theorem with its original coefficient 3, specialized to scores
 computed from the actual directions and gradients, and allowing a floor τ. -/

@@ -33,6 +33,7 @@ run_cmd do
         if name == `Observations && c.name.toString.startsWith "Compass.Jax.Samples.observed_" then
           observations := observations + 1
   for t in [``Compass.family_clamps, ``Compass.family_uniform, ``Compass.geometry, ``Compass.paper_bound,
+      ``Compass.stability_above_floor, ``Compass.radius_unfloored_optimal,
       ``Compass.compass_sharp, ``Compass.NS.five, ``Compass.NS.tight_bound,
       ``Compass.NS.optimal, ``Compass.NS.Example.spread_increases,
       ``Compass.Jax.factors_family, ``Compass.Jax.packed_nominal, ``Compass.Jax.packed_stability,

@@ -108,7 +108,8 @@ theorem gradient_bound (k : ℕ) {s τ l ξ β ζ ε : ℝ} (hs : 0 ≤ s)
   have hb' (e i) : ε ≤ rowScores ζ ε O' g' e i := score_ge _ _ _ _
   have hA : ε ≤ A := le_min (mass_ge ha) (mass_ge ha')
   have hB : ε ≤ B := le_low fun e => le_min (le_avg (hb e)) (le_avg (hb' e))
-  refine stability_of_bounds hs hl he ha ha' hb hb' (he.trans_le hA) (min_le_left _ _)
+  refine stability_of_bounds (L := 2) hs hl he ha ha' hb hb' (by norm_num)
+    (fun _ _ hh => phi_lipschitz τ hh _ _) (he.trans_le hA) (min_le_left _ _)
     (he.trans_le hB) ?_ (le_high (fun e => ‖O' e‖)) (fun e => (ho e).trans (le_high d e)) ?_ ?_
   · intro e
     exact (low_le (fun j => min (avg (rowScores ζ ε O g j))

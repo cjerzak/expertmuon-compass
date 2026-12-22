@@ -1,6 +1,7 @@
 module
 
 public import Compass.Sharpness
+public import Compass.AboveFloorSharp
 public import Compass.Geometry
 public import Compass.Jax.Stability
 public import Compass.Jax.Residual
