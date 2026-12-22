@@ -65,12 +65,8 @@ theorem row_diff {R C : Type*} [Fintype R] [Fintype C] {X Y : Block R C} {d : �
 
 variable {E : Type*} [Fintype E] [Nonempty E] [NeZero m]
 
-/-- All score errors on the right are bounded using the original matrix gradient
-differences. The clipping procedure is arbitrary, provided the active family
-and previous momenta agree. The norms and means may be data-dependent. -/
-theorem gradient_bound (k : ℕ) {s τ l ξ β ζ ε : ℝ} (hs : 0 ≤ s)
-    (hl : l ∈ Set.Icc (0 : ℝ) 1) (hξ : 0 < ξ) (hβ : 0 ≤ β) (hζ : 0 < ζ) (he : 0 < ε)
-    (G G' M : E → Mat m n) :
+/-- A budget for update errors expressed through matrix gradient errors. -/
+def budget (k : ℕ) (s l ξ β ζ ε : ℝ) (G G' M : E → Mat m n) : ℝ :=
     let O := fun e => direction k ξ β (G e) (M e)
     let O' := fun e => direction k ξ β (G' e) (M e)
     let g := fun e => block (G e)
@@ -82,9 +78,26 @@ theorem gradient_bound (k : ℕ) {s τ l ξ β ζ ε : ℝ} (hs : 0 ≤ s)
       scoreError ζ (row (O e) i) (row (g e) i) (row (O' e) i) (d e) (dg e)
     let A := minMass (matrixScores ζ ε O g) (matrixScores ζ ε O' g')
     let B := minRowMean (rowScores ζ ε O g) (rowScores ζ ε O' g')
+    s * (2 * high d + 2 * maximumNorm O' * da / A + 2 * l * maximumNorm O' * db / B)
+
+/-- All score errors on the right are bounded using the original matrix gradient
+differences. The clipping procedure is arbitrary, provided the active family
+and previous momenta agree. The norms and means may be data-dependent. -/
+theorem gradient_bound (k : ℕ) {s τ l ξ β ζ ε : ℝ} (hs : 0 ≤ s)
+    (hl : l ∈ Set.Icc (0 : ℝ) 1) (hξ : 0 < ξ) (hβ : 0 ≤ β) (hζ : 0 < ζ) (he : 0 < ε)
+    (G G' M : E → Mat m n) :
+    let O := fun e => direction k ξ β (G e) (M e)
+    let O' := fun e => direction k ξ β (G' e) (M e)
+    let g := fun e => block (G e)
+    let g' := fun e => block (G' e)
     avg (fun e => ‖compass s τ l ζ ε O g e - compass s τ l ζ ε O' g' e‖) ≤
-      s * (2 * high d + 2 * maximumNorm O' * da / A + 2 * l * maximumNorm O' * db / B) := by
-  intro O O' g g' d dg da db A B
+      budget k s l ξ β ζ ε G G' M := by
+  intro O O' g g'
+  let d := fun e => directionError k ξ β (G e) (G' e) (M e)
+  let dg := fun e => ‖G e - G' e‖
+  let A := minMass (matrixScores ζ ε O g) (matrixScores ζ ε O' g')
+  let B := minRowMean (rowScores ζ ε O g) (rowScores ζ ε O' g')
+  dsimp only [budget]
   have ho (e) : ‖O e - O' e‖ ≤ d e := direction_error k hξ hβ _ _ _
   have hg (e) : ‖g e - g' e‖ ≤ dg e := by
     dsimp [g, g', dg]
