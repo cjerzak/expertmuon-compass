@@ -1,6 +1,7 @@
 module
 
 public import Compass.Spectrum
+public import Compass.Enclosure
 public import Mathlib.Tactic.FinCases
 
 /-! A counterexample to reading “bring its singular values closer together”
@@ -12,14 +13,6 @@ noncomputable section
 namespace Compass.NS.Example
 open Matrix
 open scoped Matrix.Norms.Frobenius
-
-private def Near (x c r : ℝ) := |x| ≤ 1.21 ∧ |x - c| ≤ r
-
-private theorem advance {x c r : ℝ} (h : Near x c r) (d s : ℝ)
-    (hc : |c| ≤ 1.21) (hd : 4.25 * r + |p c - d| ≤ s) : Near (p x) d s := by
-  refine ⟨p_abs h.1, (abs_sub_le _ (p c) _).trans ?_⟩
-  exact (add_le_add_left ((p_lipschitz h.1 hc).trans
-    (mul_le_mul_of_nonneg_left h.2 (by norm_num))) _).trans hd
 
 def a : Fin 2 → ℝ := ![0.8, 0.6]
 

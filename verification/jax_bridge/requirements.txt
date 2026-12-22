@@ -1,0 +1,5 @@
+# Exact CPU environment used to obtain the reference Jaxprs.
+jax==0.11.2
+jaxlib==0.11.2
+numpy==2.5.3
+optax==0.2.8

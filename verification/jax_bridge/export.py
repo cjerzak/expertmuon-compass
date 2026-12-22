@@ -22,7 +22,18 @@ MANIFEST = HERE / "traces.json"
 
 # Avoid accidental comparisons between dimensions or confusing a dimension
 # literal with a coefficient. Singleton cases are tested at runtime separately.
-SHAPES = ((2, 3, 5), (7, 4, 9), (2, 5, 3), (7, 9, 4))
+SMALL_SHAPES = ((2, 3, 5), (7, 4, 9), (2, 5, 3), (7, 9, 4))
+# Both projections for every distinct expert shape in the paper's model table.
+# Tracing abstract inputs allocates no parameter arrays.
+PAPER_SHAPES = (
+    (8, 1024, 2048),
+    (8, 2048, 1024),
+    (8, 2048, 4096),
+    (8, 4096, 2048),
+    (64, 512, 1024),
+    (64, 1024, 512),
+)
+SHAPES = SMALL_SHAPES + PAPER_SHAPES
 AXES = {"E": ("e", "E"), "R": ("i", "Fin m"), "C": ("j", "Fin n")}
 
 HEADER = """module
