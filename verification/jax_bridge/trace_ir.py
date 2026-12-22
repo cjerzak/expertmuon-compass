@@ -22,6 +22,22 @@ import numpy as np
 from expertmuon_compass import jax as implementation
 
 
+# Strings are exact decimals for the generated Lean model. The trace reader
+# checks the bits obtained by rounding the same Python values at each dtype.
+NOMINAL = {
+    "linear": "3.4445",
+    "cubic": "-4.7750",
+    "quintic": "2.0315",
+    "nsEps": "0.0000001",
+    "cosEps": "0.000000000001",
+    "scoreEps": "0.000001",
+    "floorSq": "0.000000000000000000000000000001",
+    "beta": "0.95",
+    "decay": "0.01",
+}
+SHAPE_FACTOR = "0.2"
+
+
 def require(condition, message):
     if not condition:
         raise ValueError(message)
@@ -108,17 +124,9 @@ class Reader:
         self.literals = {
             "zero": 0,
             "one": 1,
-            "beta": 0.95,
-            "decay": 0.01,
-            "shapeScale": 0.2 * math.sqrt(max(m, n)),
+            "shapeScale": float(SHAPE_FACTOR) * math.sqrt(max(m, n)),
             "rows": m,
-            "linear": 3.4445,
-            "cubic": -4.7750,
-            "quintic": 2.0315,
-            "nsEps": 1e-7,
-            "cosEps": 1e-12,
-            "scoreEps": 1e-6,
-            "floorSq": 1e-30,
+            **{name: float(value) for name, value in NOMINAL.items()},
         }
 
     def shape(self, x):
@@ -126,7 +134,10 @@ class Reader:
 
     def literal(self, v):
         dtype = np.dtype(v.aval.dtype)
-        require(not self.shape(v) and dtype.kind in "fi", "unexpected literal")
+        require(
+            not self.shape(v) and dtype.name in {"float32", "float64", "int32", "int64"},
+            "unexpected literal",
+        )
         value = np.asarray(v.val, dtype=dtype)
         require(value.ndim == 0, "array literal")
         bits = value.tobytes()
@@ -174,17 +185,23 @@ class Reader:
             args = tuple(get(a) for a in eq.invars)
             attr = ()
             if op == "jit":
+                require(not p.get("compiler_options_kvs"), "jit compiler options")
                 (result,) = self.read(p["jaxpr"], args, (eq.outvars.index(v),))
                 require((result.shape, result.dtype) == (shape, dtype), "jit shape or type")
                 env[v] = result
                 return result
-            if op == "scan":
+            if op == "sqrt":
+                require(p.get("accuracy") is None, "custom square root accuracy")
+            elif op == "mul":
+                require(p.get("out_dtype") is None, "custom multiplication dtype")
+            elif op == "scan":
                 # The unused induction variable may not affect the matrix.
                 require(
                     len(args) == len(eq.outvars) == 2
                     and v is eq.outvars[1]
                     and args[0].op == "literal"
                     and args[0].param[0] == "zero"
+                    and args[0].dtype in {"int32", "int64"}
                     and args[1].shape == shape
                     and args[1].dtype == dtype == "float32"
                     and p["length"] == 5
@@ -208,7 +225,9 @@ class Reader:
                     p["precision"] == (jax.lax.Precision.HIGHEST,) * 2, "matmul precision changed"
                 )
                 require(
-                    str(p["preferred_element_type"]) == dtype == "float32", "matmul result dtype"
+                    str(p["preferred_element_type"]) == dtype == "float32"
+                    and all(x.dtype == dtype for x in args),
+                    "matmul dtype",
                 )
                 attr = dims
             elif op == "transpose":
@@ -240,7 +259,7 @@ class Reader:
                 )
             elif op == "select_n":
                 require(len(args) == 3 and args[0].dtype == "bool", "nonboolean select")
-            elif op not in {"add", "sub", "neg", "mul", "div", "sqrt", "max", "min", "gt", "and"}:
+            elif op not in {"add", "sub", "neg", "div", "max", "min", "gt", "and"}:
                 raise ValueError(f"unsupported live Jaxpr primitive {op}")
             env[v] = node(op, shape, dtype, args, attr)
             return env[v]

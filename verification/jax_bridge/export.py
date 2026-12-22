@@ -14,7 +14,7 @@ import jaxlib
 import numpy as np
 import optax
 
-from trace_ir import node, require, topo, trace
+from trace_ir import NOMINAL, SHAPE_FACTOR, implementation, node, require, topo, trace
 
 HERE = Path(__file__).resolve().parent
 LEAN = HERE.parent / "Compass" / "Jax" / "Generated.lean"
@@ -49,31 +49,22 @@ noncomputable section
 namespace Compass.Jax
 open Matrix NS
 
-structure Constants where
-  linear : ℝ
-  cubic : ℝ
-  quintic : ℝ
-  nsEps : ℝ
-  cosEps : ℝ
-  scoreEps : ℝ
-  floorSq : ℝ
-  beta : ℝ
-  decay : ℝ
-  shapeScale : ℝ
+structure Constants where"""
 
-def nominal (m n : ℕ) : Constants where
-  linear := 3.4445
-  cubic := -4.7750
-  quintic := 2.0315
-  nsEps := 0.0000001
-  cosEps := 0.000000000001
-  scoreEps := 0.000001
-  floorSq := 0.000000000000000000000000000001
-  beta := 0.95
-  decay := 0.01
-  shapeScale := 0.2 * Real.sqrt (max m n)
 
-variable {E : Type*} {m n : ℕ}"""
+def constants(orth):
+    """Lift the nominal decimals and retain the actual words from the loop."""
+    lines = [f"  {key} : ℝ" for key in NOMINAL]
+    lines.extend(["  shapeScale : ℝ", "", "def nominal (m n : ℕ) : Constants where"])
+    lines.extend(f"  {key} := {value}" for key, value in NOMINAL.items())
+    lines.extend([f"  shapeScale := {SHAPE_FACTOR} * Real.sqrt (max m n)", ""])
+    for name in ("linear", "cubic", "quintic"):
+        (word,) = (a for a in topo(orth) if a.op == "literal" and a.param[0] == name)
+        require(word.dtype == "float32", "expected a binary32 coefficient")
+        lines.append(f"def {name}Word : UInt32 := 0x{word.param[1]}")
+    lines.extend(["", "variable {E : Type*} {m n : ℕ}"])
+    return HEADER + "\n" + "\n".join(lines)
+
 
 TRAILER = "\nend Compass.Jax\n"
 
@@ -282,10 +273,14 @@ def program_code(graphs, tall):
     packed, scheduled = step("scheduled")
     other, constant = step("constant")
     require(other == packed, "rate paths have different packed updates")
-    return body, orth, factors, scheduled, constant, packed
+    return (constants(graphs["orth"]), body), orth, factors, scheduled, constant, packed
 
 
 def generate():
+    expected = HERE.parents[1] / "src" / "expertmuon_compass" / "jax.py"
+    require(
+        Path(implementation.__file__).resolve() == expected, "set PYTHONPATH to this checkout's src"
+    )
     manifest = {
         "versions": {
             "jax": jax.__version__,
@@ -307,10 +302,10 @@ def generate():
             if reference is None:
                 reference = body, *rest
             require(reference == (body, *rest), "real expression depends on trace witness")
-    body, *rest = reference
+    (header, body), *rest = reference
     choose = """def orth (k : Constants) (source : E → Mat m n) : E → Mat m n :=
   if n < m then orthTall k source else orthWide k source"""
-    source = "\n\n".join([HEADER, body, orientations[False], orientations[True], choose, *rest])
+    source = "\n\n".join([header, body, orientations[False], orientations[True], choose, *rest])
     return {LEAN: source + "\n" + TRAILER, MANIFEST: json.dumps(manifest, indent=2) + "\n"}
 
 

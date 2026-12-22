@@ -7,9 +7,10 @@ export PYTHONPATH="$PWD/../src${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONDONTWRITEBYTECODE=1 JAX_PLATFORMS=cpu JAX_ENABLE_COMPILATION_CACHE=false
 python_bin="${PYTHON:-python3}"
 
-# Read the existing Python implementation. Neither command updates tracked files.
+# Read the existing Python implementation without updating tracked files.
 mkdir -p .lake/build
 "$python_bin" jax_bridge/export.py
+"$python_bin" jax_bridge/test_trace.py
 "$python_bin" jax_bridge/observe.py --live .lake/build/Live.lean
 
 # Ask Lake for ordinary Lean objects. In particular request the olean facet
@@ -50,7 +51,7 @@ do
         -o "$lib/NumLean/$part.olean" "$num/NumLean/$part.lean"
 done
 
-for mod in NumLeanBridge IEEE Underflow Observations
+for mod in NumLeanBridge IEEE Coefficients Underflow Observations
 do
     echo "Checking $mod"
     lean -DautoImplicit=false -DwarningAsError=true \
@@ -64,5 +65,5 @@ if ! cmp -s .lake/build/Live.lean Observations.lean; then
     lean -DautoImplicit=false -DwarningAsError=true .lake/build/Live.lean
 fi
 lean -DautoImplicit=false -DwarningAsError=true Audit.lean
-LEAN_NUM_THREADS=2 leanchecker Compass NumLeanBridge IEEE Underflow Observations
+LEAN_NUM_THREADS=2 leanchecker Compass NumLeanBridge IEEE Coefficients Underflow Observations
 echo "Lean kernel replay and JAX checks passed."

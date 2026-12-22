@@ -1,5 +1,6 @@
 import Lean
 import Compass
+import Coefficients
 import Observations
 
 /-! Check every declaration in the verification modules, not only a list of headlines.
@@ -16,7 +17,7 @@ run_cmd do
   let mut statements : Nat := 0
   let mut observations : Nat := 0
   for name in env.header.moduleNames, data in env.header.moduleData do
-    unless (`Compass).isPrefixOf name || [`NumLeanBridge, `IEEE, `Underflow, `Observations].contains name do
+    unless (`Compass).isPrefixOf name || [`NumLeanBridge, `IEEE, `Coefficients, `Underflow, `Observations].contains name do
       continue
     modules := modules + 1
     for c in data.constants do
@@ -35,8 +36,9 @@ run_cmd do
       ``Compass.compass_sharp, ``Compass.NS.five, ``Compass.NS.tight_bound,
       ``Compass.NS.optimal, ``Compass.NS.Example.spread_increases,
       ``Compass.Jax.factors_family, ``Compass.Jax.packed_nominal, ``Compass.Jax.packed_stability,
-      ``Compass.NS.inexact_input, ``Compass.Jax.packed_residual, ``Compass.Rounding.gate32,
-      ``Compass.Rounding.radius32, ``Compass.Rounding.roundedDot, ``Compass.Rounding.active_update32,
+      ``Compass.NS.inexact_input, ``Compass.Jax.packed_residual, ``Compass.Jax.stored_error,
+      ``Compass.Rounding.gate32, ``Compass.Rounding.radius32, ``Compass.Rounding.roundedDot,
+      ``Compass.Rounding.active_update32,
       ``Compass.Rounding.binary64, ``Compass.Rounding.certify, ``Compass.Jax.Samples.square_underflows] do
     unless seen.contains t do throwError "Missing {t} in the audit"
   if observations < 13 then throwError "Incomplete CPU observation proofs"

@@ -35,6 +35,10 @@ def nominal (m n : ℕ) : Constants where
   decay := 0.01
   shapeScale := 0.2 * Real.sqrt (max m n)
 
+def linearWord : UInt32 := 0x405c72b0
+def cubicWord : UInt32 := 0xc098cccd
+def quinticWord : UInt32 := 0x40020419
+
 variable {E : Type*} {m n : ℕ}
 
 def iteration (k : Constants) (x : Mat m n) : Mat m n :=
