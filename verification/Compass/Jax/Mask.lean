@@ -1,6 +1,7 @@
 module
 
 public import Compass.Stability
+public import Compass.GateMean
 public import Compass.Norms
 
 /-! Mean over exactly the routed experts. A routed zero gradient counts.
@@ -41,14 +42,18 @@ theorem maskedMean_eq (active : E → Bool) [Nonempty (Active active)] (x : E �
 
 theorem masked_family {active : E → Bool} {x : E → ℝ} {ε : ℝ}
     (he : 0 < ε) (hx : ∀ i, ε ≤ x i)
-    (hc : (Fintype.card (Active active) : ℝ) * ε ≤ 1) (e : Active active) :
+    (hc : (Fintype.card (Active active) : ℝ) * ε ≤ 1 ∨ (ε ≤ 0.8 ∧ ∀ i, x i ≤ 1 + ε))
+    (e : Active active) :
     let v := fun j => min 1 (x j / max ε (maskedMean active x))
     v e.val / max ε (maskedMean active v) = family (select active x) e := by
   let _ : Nonempty (Active active) := ⟨e⟩
   have hh : ∀ i, ε ≤ select active x i := fun i => hx i.val
   dsimp only
   rw [maskedMean_eq, maskedMean_eq]
-  exact family_clamps he hh (gate_avg_floor he hh hc) e
+  apply family_clamps he hh _ e
+  rcases hc with count | ⟨hs, hu⟩
+  · exact gate_avg_floor he hh count
+  · exact gate_mean_floor he hh (fun i => hu i.val) hs
 
 def clip (l : ℝ) := min 1 (max 0 l)
 

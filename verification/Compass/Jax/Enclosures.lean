@@ -52,12 +52,10 @@ theorem singleton_factors (O G : Fin 1 → Mat 1 1) (l : ℝ)
   let e : Active oneActive := ⟨0, rfl⟩
   let k := nominal 1 1
   have he : 0 < k.scoreEps := by norm_num [k, nominal]
-  have hc : Fintype.card (Active oneActive) ≤ 1000000 :=
-    (Fintype.card_subtype_le _).trans (by simp)
   have ht : (0 : ℝ) ≤ 0.000000000000001 := by norm_num
   intro f
   constructor
-  · exact (factors_family he O G oneActive (nominal_count hc 1 1) l e).trans
+  · exact (factors_family he O G oneActive (nominal_clamp oneActive 1 1) l e).trans
       (singleton_family _ e (he.trans_le (score_ge _ _ _ _)))
   · refine (factors_radius ht (nominal_floor 1 1) O G oneActive l e).trans ?_
     let b := rowScores k.cosEps k.scoreEps (routed oneActive O) (routed oneActive G) e

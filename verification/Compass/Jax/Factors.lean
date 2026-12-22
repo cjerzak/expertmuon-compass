@@ -23,15 +23,25 @@ theorem score_matrix_eq (ζ ε : ℝ) (X Y : Mat m n) :
   rw [energy_eq, energy_eq, dot_eq, Real.sqrt_sq (norm_nonneg _), Real.sqrt_sq (norm_nonneg _)]
   rfl
 
+/-- Two sufficient conditions for the second family clamp to be inactive.
+The first is the paper's count condition. For the nominal optimizer the
+score range alone suffices, regardless of the number of active experts. -/
+def ClampCondition (active : E → Bool) (k : Constants) :=
+  (Fintype.card (Active active) : ℝ) * k.scoreEps ≤ 1 ∨ (k.scoreEps ≤ 0.8 ∧ 0 < k.cosEps)
+
+theorem nominal_clamp (active : E → Bool) (m n : ℕ) :
+    ClampCondition active (nominal m n) := Or.inr (by norm_num [nominal])
+
 theorem factors_family {k : Constants} (he : 0 < k.scoreEps)
     (O G : E → Mat m n) (active : E → Bool)
-    (hc : (Fintype.card (Active active) : ℝ) * k.scoreEps ≤ 1)
+    (hc : ClampCondition active k)
     (l : ℝ) (e : Active active) :
     (factors k O G active l).1 e.val =
       family (matrixScores k.cosEps k.scoreEps (routed active O) (routed active G)) e := by
   simp only [factors, e.property, ↓reduceIte, score_matrix_eq]
   exact masked_family (x := fun i => score k.cosEps k.scoreEps (block (O i)) (block (G i)))
-    he (fun _ => score_ge _ _ _ _) hc e
+    he (fun _ => score_ge _ _ _ _) (hc.imp_right fun h =>
+      ⟨h.1, fun _ => (score_lt h.2 _ _ _).le⟩) e
 
 theorem factors_radius {k : Constants} {τ : ℝ} (ht : 0 ≤ τ) (hf : k.floorSq = τ ^ 2)
     (O G : E → Mat m n) (active : E → Bool) (l : ℝ) (e : Active active) :
@@ -61,18 +71,12 @@ theorem factors_zero (k : Constants) (O G : E → Mat m n)
 a sum would conceal the distinction between routing and a zero gradient. -/
 theorem factors_mean {k : Constants} (he : 0 < k.scoreEps)
     (O G : E → Mat m n) (active : E → Bool) [Nonempty (Active active)]
-    (hc : (Fintype.card (Active active) : ℝ) * k.scoreEps ≤ 1) (l : ℝ) :
+    (hc : ClampCondition active k) (l : ℝ) :
     avg (fun e : Active active => (factors k O G active l).1 e.val) = 1 := by
   simp only [factors_family he O G active hc]
   exact family_avg he (fun _ => score_ge _ _ _ _)
 
 theorem nominal_floor (m n : ℕ) : (nominal m n).floorSq = (0.000000000000001 : ℝ) ^ 2 := by
   norm_num [nominal]
-
-theorem nominal_count {active : E → Bool} (hc : Fintype.card (Active active) ≤ 1000000)
-    (m n : ℕ) : (Fintype.card (Active active) : ℝ) * (nominal m n).scoreEps ≤ 1 := by
-  have h : (Fintype.card (Active active) : ℝ) ≤ 1000000 := by exact_mod_cast hc
-  norm_num [nominal]
-  linarith
 
 end Compass.Jax

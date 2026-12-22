@@ -32,7 +32,7 @@ run_cmd do
         statements := statements + 1
         if name == `Observations && c.name.toString.startsWith "Compass.Jax.Samples.observed_" then
           observations := observations + 1
-  for t in [``Compass.family_clamps, ``Compass.geometry, ``Compass.paper_bound,
+  for t in [``Compass.family_clamps, ``Compass.family_uniform, ``Compass.geometry, ``Compass.paper_bound,
       ``Compass.compass_sharp, ``Compass.NS.five, ``Compass.NS.tight_bound,
       ``Compass.NS.optimal, ``Compass.NS.Example.spread_increases,
       ``Compass.Jax.factors_family, ``Compass.Jax.packed_nominal, ``Compass.Jax.packed_stability,

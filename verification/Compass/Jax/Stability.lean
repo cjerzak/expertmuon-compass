@@ -15,7 +15,7 @@ open scoped Matrix.Norms.Frobenius
 variable {E : Type*} [Fintype E] {m n : ℕ} [NeZero m]
 
 theorem packed_stability (G G' M P : E → Mat m n) (active : E → Bool)
-    [Nonempty (Active active)] (hc : Fintype.card (Active active) ≤ 1000000) (lr l : ℝ) :
+    [Nonempty (Active active)] (lr l : ℝ) :
     let k := nominal m n
     let Δ := (packed k G M P active lr l).1
     let Δ' := (packed k G' M P active lr l).1
@@ -28,7 +28,7 @@ theorem packed_stability (G G' M P : E → Mat m n) (active : E → Bool)
   have hδ (e : Active active) : ‖Δ e.val - Δ' e.val‖ = |lr| * ‖V e - V' e‖ := by
     rw [← norm_block, block_sub]
     unfold Δ Δ' k
-    rw [(packed_nominal G M P active hc lr l e).1, (packed_nominal G' M P active hc lr l e).1,
+    rw [(packed_nominal G M P active lr l e).1, (packed_nominal G' M P active lr l e).1,
       ← smul_sub, add_sub_add_right_eq_sub, norm_smul, Real.norm_eq_abs, abs_neg]
   simp_rw [hδ]
   rw [avg_mul]

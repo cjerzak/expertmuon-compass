@@ -78,7 +78,7 @@ def proposal (k : Constants) (τ : ℝ) (active : E → Bool) (l : ℝ) (G M : E
 
 theorem packed_active {k : Constants} (hk : Quintic k) (he : 0 < k.scoreEps)
     {τ : ℝ} (ht : 0 ≤ τ) (hf : k.floorSq = τ ^ 2) (G M P : E → Mat m n) (active : E → Bool)
-    (hc : (Fintype.card (Active active) : ℝ) * k.scoreEps ≤ 1) (lr l : ℝ) (e : Active active) :
+    (hc : ClampCondition active k) (lr l : ℝ) (e : Active active) :
     block ((packed k G M P active lr l).1 e.val) =
       (-lr) • (proposal k τ active l G M e + k.decay • block (P e.val)) ∧
     (packed k G M P active lr l).2 e.val = Muon.buffer k.beta (G e.val) (M e.val) := by
@@ -106,13 +106,13 @@ theorem schedule (lr peak : ℝ) :
 
 /-- The emitted default coefficients and constants satisfy the hypotheses. -/
 theorem packed_nominal (G M P : E → Mat m n) (active : E → Bool)
-    (hc : Fintype.card (Active active) ≤ 1000000) (lr l : ℝ) (e : Active active) :
+    (lr l : ℝ) (e : Active active) :
     let k := nominal m n
     block ((packed k G M P active lr l).1 e.val) =
       (-lr) • (proposal k 0.000000000000001 active l G M e + (0.01 : ℝ) • block (P e.val)) ∧
     (packed k G M P active lr l).2 e.val = Muon.buffer 0.95 (G e.val) (M e.val) :=
   packed_active (τ := 0.000000000000001) (nominal_quintic m n)
     (by norm_num [nominal]) (by norm_num) (nominal_floor m n)
-    G M P active (nominal_count hc m n) lr l e
+    G M P active (nominal_clamp active m n) lr l e
 
 end Compass.Jax
