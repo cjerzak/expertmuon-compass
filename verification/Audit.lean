@@ -40,7 +40,9 @@ run_cmd do
       ``Compass.NS.inexact_input, ``Compass.Jax.packed_residual, ``Compass.Jax.stored_error,
       ``Compass.Rounding.gate32, ``Compass.Rounding.radius32, ``Compass.Rounding.roundedDot,
       ``Compass.Rounding.active_update32,
-      ``Compass.Rounding.binary64, ``Compass.Rounding.certify, ``Compass.Jax.Samples.square_underflows] do
+      ``Compass.Rounding.binary64, ``Compass.Rounding.certify, ``Compass.Rounding.certify_matrix,
+      ``Compass.Jax.Samples.wide_eq, ``Compass.Jax.Samples.tall_eq,
+      ``Compass.Jax.Samples.square_underflows] do
     unless seen.contains t do throwError "Missing {t} in the audit"
-  if observations < 13 then throwError "Incomplete CPU observation proofs"
+  if observations < 17 then throwError "Incomplete CPU observation proofs"
   logInfo m!"Passed axiom audit for {statements} theorem declarations in {modules} modules, including {observations} reference CPU certificates."

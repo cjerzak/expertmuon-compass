@@ -28,7 +28,7 @@ theorem y_interval : |y - 0.69643646223229| ≤ 0.000000001 := by
   have h5 := advance h4 0.69643646223229 0.000000001 (by norm_num) (by norm_num [p, abs_le])
   exact h5.2
 
-private theorem singleton_family {I : Type*} [Fintype I] [Subsingleton I] (x : I → ℝ)
+theorem singleton_family {I : Type*} [Fintype I] [Subsingleton I] (x : I → ℝ)
     (i : I) (h : 0 < x i) : family x i = 1 := by
   let _ : Nonempty I := ⟨i⟩
   have he : x = fun _ => x i := funext fun j => congrArg x (Subsingleton.elim j i)

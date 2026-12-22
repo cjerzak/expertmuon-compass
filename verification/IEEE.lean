@@ -132,4 +132,25 @@ theorem certify {x center r tol : ℝ} (w : UInt32) (h : |x - center| ≤ r)
   have h' : |center - x| ≤ r := by rwa [abs_sub_comm]
   exact (abs_sub_le _ center _).trans ((add_le_add (le_refl _) h').trans hd)
 
+section
+open scoped Matrix.Norms.Frobenius
+variable {m n : ℕ}
+
+def decoded (w : Matrix (Fin m) (Fin n) UInt32) : NS.Mat m n :=
+  Matrix.of fun i j => toReal (Float32.ofBits (w i j))
+
+def ObservedMatrix (w : Matrix (Fin m) (Fin n) UInt32) (x : NS.Mat m n) (tol : ℝ) : Prop :=
+  (∀ i j, FiniteWord (w i j)) ∧ ‖decoded w - x‖ ≤ tol
+
+theorem certify_matrix {x center : NS.Mat m n} {r tol : ℝ}
+    (w : Matrix (Fin m) (Fin n) UInt32) (h : ‖x - center‖ ≤ r)
+    (hf : ∀ i j, FiniteWord (w i j))
+    (hd : 0 ≤ tol - r ∧ ‖decoded w - center‖ ^ 2 ≤ (tol - r) ^ 2) :
+    ObservedMatrix w x tol := by
+  have hd' := (sq_le_sq₀ (norm_nonneg _) hd.1).mp hd.2
+  rw [norm_sub_rev] at h
+  exact ⟨hf, (norm_sub_le_norm_sub_add_norm_sub _ center _).trans
+    ((add_le_add hd' h).trans_eq (sub_add_cancel _ _))⟩
+
+end
 end Compass.Rounding

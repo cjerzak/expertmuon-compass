@@ -18,6 +18,9 @@ def cases():
     on = jnp.array([True])
     scale = jnp.asarray(0.125, dtype=jnp.float32)
     yield "step", packed, (x, jnp.zeros_like(x), x, on, scale, 2 * scale)
+    wide = jnp.asarray([[[4, 0, 0, 0], [0, 3, 0, 0]]], dtype=jnp.float32)
+    for name, m in (("wide", wide), ("tall", wide.swapaxes(-1, -2))):
+        yield name, packed, (jnp.zeros_like(m), m, jnp.ones_like(m), on, scale)
     o = jnp.asarray([[3, 4], [3, 4], [3, 4]], dtype=jnp.float32)[..., None]
     g = jnp.asarray([[4, -3], [3, 4], [99, 99]], dtype=jnp.float32)[..., None]
     strength = jnp.asarray(1.0, dtype=jnp.float32)
@@ -31,6 +34,7 @@ def cases():
 HERE = Path(__file__).resolve().parent
 SAMPLES = HERE.parent / "Compass" / "Jax" / "Samples.lean"
 REFERENCE = HERE.parent / "Observations.lean"
+MATRICES = {"wide", "tall"}
 TOLERANCES = {
     "step": ("0.0000001", "0"),
     "gates": ("0.000000000001", "0.0000001", "0", "0.0000001", "0.0000001", "0"),
@@ -77,7 +81,11 @@ def samples():
         inputs = list(map(emit_input, args))
         if fn is packed:
             op = "packed"
-            inputs = inputs[:-1] + [f"(scheduledStrength {inputs[-2]} {inputs[-1]})"]
+            if len(args) == 6:
+                inputs = inputs[:-1] + [f"(scheduledStrength {inputs[-2]} {inputs[-1]})"]
+            else:
+                require(len(args) == 5, "unexpected rate inputs")
+                inputs.append("constantStrength")
         else:
             require(fn is factors, "unknown sample")
             op = "factors"
@@ -91,8 +99,43 @@ def samples():
     return "\n".join(lines) + "\n\nend Compass.Jax.Samples\n"
 
 
+def matrix_proofs(records):
+    """Group complete output matrices, preserving correlations among words."""
+    lines = []
+    for (name, side), outputs in records.items():
+        for index, words in enumerate(sorted(outputs)):
+            rows = [", ".join(f"0x{w:08x}" for w in row) for row in words]
+            matrix = ";\n      ".join(rows)
+            m, n = len(words), len(words[0])
+            transpose = "Matrix.transpose_apply, " if name == "tall" else ""
+            target = (
+                "centerDelta, applied, Matrix.add_apply, Matrix.of_apply"
+                if side == 1
+                else "centerBuffer"
+            )
+            lines.extend(
+                [
+                    f"theorem observed_{name}_{side}_{index} :",
+                    f"    let data : Matrix (Fin {m}) (Fin {n}) UInt32 :=",
+                    f"      !![{matrix}]",
+                    f"    ObservedMatrix data ({name}.{side} 0) 0.0000002 := by",
+                    "  intro data",
+                    f"  apply certify_matrix data {name}_{side}",
+                    "  · intro i j",
+                    "    fin_cases i <;> fin_cases j <;> norm_num [data, FiniteWord, UInt32.toNat_ofNat]",
+                    "  · simp only [frob_sq, Fin.sum_univ_succ, Matrix.sub_apply, decoded, Matrix.of_apply]",
+                    f"    simp only [{transpose}Matrix.smul_apply, {target}]",
+                    "    norm_num [data, tile, NumLean.Float32.Lemmas.toReal_ofBits,",
+                    "      bitsValue32, UInt32.toNat_ofNat]",
+                    "",
+                ]
+            )
+    return lines
+
+
 def obligations():
     outputs = defaultdict(set)
+    matrices = defaultdict(set)
     paths = {}
     pairs = set()
     count = 0
@@ -109,6 +152,13 @@ def obligations():
                         a.shape == expected and a.dtype == np.float32 and np.isfinite(a).all(),
                         f"{name} needs finite binary32 output of shape {expected}",
                     )
+                    if name in MATRICES:
+                        require(len(a) == 1 and fn is packed, "expected one packed matrix")
+                        matrices[name, side].add(
+                            tuple(tuple(map(int, row)) for row in a[0].view(np.uint32))
+                        )
+                        count += a.size
+                        continue
                     if name == "gates" and side == 1:
                         pairs.add(tuple(map(int, a.view(np.uint32)[:2])))
                     for indices in np.ndindex(a.shape):
@@ -118,21 +168,25 @@ def obligations():
                         outputs[key].add(int(a.view(np.uint32)[indices]))
                         count += 1
                         pos += 1
-                require(pos == len(TOLERANCES[name]), "missing observations")
+                if name not in MATRICES:
+                    require(pos == len(TOLERANCES[name]), "missing observations")
+    require(set(matrices) == set(product(MATRICES, (1, 2))), "missing matrix observations")
     print(f"Observed {count} CPU outputs with jit and x64 on and off.")
     lines = [
         "module",
         "",
         "public import Underflow",
-        "public import Compass.Jax.Enclosures",
+        "public import Compass.Jax.Rectangular",
         "",
         "/-! Generated by jax_bridge/observe.py. Each distinct output word has its own proof. -/",
         "",
         "public section",
         "namespace Compass.Jax.Samples",
         "open Compass.Rounding NumLean",
+        "open scoped Matrix.Norms.Frobenius",
         "",
     ]
+    lines.extend(matrix_proofs(matrices))
     for (name, i), words in outputs.items():
         for word in sorted(words):
             bits = f"0x{word:08x}"
