@@ -36,7 +36,7 @@ run_cmd do
       ``Compass.attenuation, ``Compass.paper_bound,
       ``Compass.stability_above_floor, ``Compass.radius_unfloored_optimal,
       ``Compass.compass_sharp, ``Compass.NS.five, ``Compass.NS.tight_bound,
-      ``Compass.NS.optimal, ``Compass.NS.Example.spread_increases,
+      ``Compass.NS.optimal, ``Compass.NS.Example.spread_increases, ``Compass.NS.Example.order_reverses,
       ``Compass.Jax.factors_family, ``Compass.Jax.packed_nominal, ``Compass.Jax.packed_stability,
       ``Compass.NS.inexact_input, ``Compass.Jax.packed_residual, ``Compass.Jax.stored_error,
       ``Compass.Rounding.gate32, ``Compass.Rounding.radius32, ``Compass.Rounding.roundedDot,

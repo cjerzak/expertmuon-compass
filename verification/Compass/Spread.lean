@@ -4,9 +4,9 @@ public import Compass.Spectrum
 public import Compass.Enclosure
 public import Mathlib.Tactic.FinCases
 
-/-! A counterexample to reading “bring its singular values closer together”
-as a universal inequality. The input has Frobenius norm one. All constants
-are exact and the enclosures use the proved derivative bound. -/
+/-! Two counterexamples about singular-value spacing and order. Each
+input has Frobenius norm one. All constants are exact and the enclosures
+use the proved derivative bound. -/
 
 @[expose] public section
 noncomputable section
@@ -98,5 +98,55 @@ theorem spread_increases :
   · rw [lt_div_iff₀ hp]
     norm_num [a]
     linarith
+
+/-- The association of each output to an input singular vector matters.
+The smaller value of a unit-norm 5–12–13 pair becomes the larger one. -/
+theorem order_reverses :
+    let d : Fin 2 → ℝ := ![12/13, 5/13]
+    let X := diagonal d
+    ‖X‖ = 1 ∧ d 1 < d 0 ∧ ∃ z : Fin 2 → ℝ,
+      run 5 0.0000001 X = diagonal z ∧ 0 < z 0 ∧ z 0 < 0.72 ∧ 1.05 < z 1 := by
+  intro d X
+  have hn : ‖X‖ = 1 := by
+    rw [← sq_eq_sq₀ (norm_nonneg _) zero_le_one, frob_sq]
+    norm_num [X, d, Fin.sum_univ_two, diagonal_apply]
+  have hs : SciLean.LinearAlgebra.IsSVD X 1 d 1 := by
+    constructor
+    · simp [X]
+    · exact Submonoid.one_mem _
+    · intro i
+      fin_cases i <;> norm_num [d]
+    · apply ordered
+      norm_num [d]
+    · intros
+      simp
+  let z := transformed 5 0.0000001 X d
+  have hx : |z 0 - 0.71978868048| ≤ 0.000001 := by
+    have h0 : Near (12 / 13 / (1 + 0.0000001)) 0.92307683077 0.00000000001 := by
+      norm_num [Near, abs_le]
+    have h1 := advance h0 0.78533618875 0.0000000001 (by norm_num) (by norm_num [p, abs_le])
+    have h2 := advance h1 0.99914806213 0.000000001 (by norm_num) (by norm_num [p, abs_le])
+    have h3 := advance h2 0.70162028901 0.00000001 (by norm_num) (by norm_num [p, abs_le])
+    have h4 := advance h3 1.11291065320 0.0000001 (by norm_num) (by norm_num [p, abs_le])
+    have h5 := advance h4 0.71978868048 0.000001 (by norm_num) (by norm_num [p, abs_le])
+    unfold z
+    rw [transformed, hn]
+    exact h5.2
+  have hy : |z 1 - 1.05584682845| ≤ 0.000001 := by
+    have h0 : Near (5 / 13 / (1 + 0.0000001)) 0.38461534615 0.00000000001 := by
+      norm_num [Near, abs_le]
+    have h1 := advance h0 1.07022853353 0.0000000001 (by norm_num) (by norm_num [p, abs_le])
+    have h2 := advance h1 0.68540088020 0.000000001 (by norm_num) (by norm_num [p, abs_le])
+    have h3 := advance h2 1.13067497613 0.00000001 (by norm_num) (by norm_num [p, abs_le])
+    have h4 := advance h3 0.74652208623 0.0000001 (by norm_num) (by norm_num [p, abs_le])
+    have h5 := advance h4 1.05584682845 0.000001 (by norm_num) (by norm_num [p, abs_le])
+    unfold z
+    rw [transformed, hn]
+    exact h5.2
+  refine ⟨hn, by norm_num [d], z, ?_, ?_⟩
+  · simpa only [transpose_one, Matrix.one_mul, Matrix.mul_one] using
+      spectral hs 5 (by norm_num : (0 : ℝ) < 0.0000001)
+  · norm_num [abs_le] at hx hy ⊢
+    exact ⟨by linarith, by linarith, by linarith⟩
 
 end Compass.NS.Example

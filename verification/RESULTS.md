@@ -6,6 +6,8 @@ The labels below refer to the sources included by `iclr2027_conference.tex`. [Re
 
 The five Newton–Schulz steps preserve a paired singular-vector representation and rank in exact arithmetic. **They can increase the gap between singular values.** Take $D=\operatorname{diag}(0.8,0.6)$ and $\xi=10^{-7}$. Its Frobenius norm is one. After normalization and five steps the singular values are approximately $1.119204$ and $0.722876$. [`NS.Example.spread_increases`](Compass/Spread.lean) proves that the gap grows from $0.2$ to more than $0.396$, and the ratio grows as well. The proof uses rational enclosures checked at each composition.
 
+A second unit-norm example explains why the proof tracks a permutation. For $D=\operatorname{diag}(12/13,5/13)$ the order reverses. [`NS.Example.order_reverses`](Compass/Spread.lean) proves that the first diagonal entry after five steps is positive and below $0.72$, while the second exceeds $1.05$. Sorting the output would swap their positions.
+
 This qualifies the informal sentence about bringing singular values closer in `Main_Chapters/03-method.tex`. The formal proposition `prop:cth-polynomial` holds. A precise replacement would be
 
 > In exact arithmetic, the iterations preserve a paired singular-vector decomposition of $D$ and apply $P_5$ to each normalized singular value. The ordering and spacing of the transformed values can change.
