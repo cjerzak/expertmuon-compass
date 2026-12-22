@@ -36,17 +36,17 @@ theorem p_nonneg {x : ℝ} (hx : 0 ≤ x) : 0 ≤ p x := by
 set_option maxHeartbeats 800000 in
 /-- Two Bernstein expansions of the slack. The coefficients include the
 binomial factors. Ring normalization checks the identities independently. -/
-theorem p_le {x : ℝ} (hx : x ∈ Set.Icc (0 : ℝ) 1.21) : p x ≤ 1.21 := by
+theorem p_margin {x : ℝ} (hx : x ∈ Set.Icc (0 : ℝ) 1.21) : p x ≤ 1.208 := by
   apply sub_nonneg.mp
   rcases hx with ⟨ha, hb⟩
   rcases le_total x 0.55 with h | h
   · let t := x / 0.55
     have ht : 0 ≤ t := by unfold t; positivity
     have hu : 0 ≤ 1 - t := sub_nonneg.mpr ((div_le_one (by norm_num : (0 : ℝ) < 0.55)).mpr h)
-    have he : 1.21 - p x =
-        1.21 * (1 - t) ^ 5 + 4.155525 * t * (1 - t) ^ 4 +
-        4.5221 * t ^ 2 * (1 - t) ^ 3 + 1.527590625 * t ^ 3 * (1 - t) ^ 2 +
-        0.06098125 * t ^ 4 * (1 - t) + 0.00772340421875 * t ^ 5 := by
+    have he : 1.208 - p x =
+        1.208 * (1 - t) ^ 5 + 4.145525 * t * (1 - t) ^ 4 +
+        4.5021 * t ^ 2 * (1 - t) ^ 3 + 1.507590625 * t ^ 3 * (1 - t) ^ 2 +
+        0.05098125 * t ^ 4 * (1 - t) + 0.00572340421875 * t ^ 5 := by
       unfold t p
       norm_num
       ring
@@ -59,15 +59,18 @@ theorem p_le {x : ℝ} (hx : x ∈ Set.Icc (0 : ℝ) 1.21) : p x ≤ 1.21 := by
       apply (div_le_one (by norm_num : (0 : ℝ) < 0.66)).mpr
       norm_num at hb ⊢
       linarith
-    have he : 1.21 - p x =
-        0.00772340421875 * (1 - t) ^ 5 + 0.01177994640625 * t * (1 - t) ^ 4 +
-        1.9295812641875 * t ^ 2 * (1 - t) ^ 3 + 5.4013459812125 * t ^ 3 * (1 - t) ^ 2 +
-        3.96240358933375 * t ^ 4 * (1 - t) + 0.23217096730685 * t ^ 5 := by
+    have he : 1.208 - p x =
+        0.00572340421875 * (1 - t) ^ 5 + 0.00177994640625 * t * (1 - t) ^ 4 +
+        1.9095812641875 * t ^ 2 * (1 - t) ^ 3 + 5.3813459812125 * t ^ 3 * (1 - t) ^ 2 +
+        3.95240358933375 * t ^ 4 * (1 - t) + 0.23017096730685 * t ^ 5 := by
       unfold t p
       norm_num
       ring
     rw [he]
     positivity
+
+theorem p_le {x : ℝ} (hx : x ∈ Set.Icc (0 : ℝ) 1.21) : p x ≤ 1.21 :=
+  (p_margin hx).trans (by norm_num)
 
 theorem p_range {x : ℝ} (hx : x ∈ Set.Icc (0 : ℝ) 1.21) :
     p x ∈ Set.Icc (0 : ℝ) 1.21 := ⟨p_nonneg hx.1, p_le hx⟩

@@ -35,7 +35,8 @@ run_cmd do
       ``Compass.compass_sharp, ``Compass.NS.five, ``Compass.NS.tight_bound,
       ``Compass.NS.optimal, ``Compass.NS.Example.spread_increases,
       ``Compass.Jax.factors_family, ``Compass.Jax.packed_nominal, ``Compass.Jax.packed_stability,
-      ``Compass.Rounding.roundedDot, ``Compass.Rounding.active_update32,
+      ``Compass.NS.inexact_input, ``Compass.Jax.packed_residual, ``Compass.Rounding.gate32,
+      ``Compass.Rounding.radius32, ``Compass.Rounding.roundedDot, ``Compass.Rounding.active_update32,
       ``Compass.Rounding.binary64, ``Compass.Rounding.certify, ``Compass.Jax.Samples.square_underflows] do
     unless seen.contains t do throwError "Missing {t} in the audit"
   if observations < 13 then throwError "Incomplete CPU observation proofs"
