@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "Please cite the paper when using ExpertMuon-Compass."
+message: "If you use ExpertMuon-Compass, please cite the ICLR 2027 paper."
 type: software
 title: ExpertMuon-Compass
 version: "0.1.0rc1"
@@ -7,7 +7,7 @@ license: MIT
 authors:
   - name: ExpertMuon-Compass contributors
 preferred-citation:
-  type: article
+  type: conference-paper
   title: "ExpertMuon-Compass: Alignment-Guided Step Sizes for Mixture-of-Experts Training"
   authors:
     - given-names: Omatharv Bharat
@@ -22,7 +22,9 @@ preferred-citation:
       family-names: Jerzak
     - given-names: Nhat
       family-names: Ho
-  journal: arXiv
-  year: 2026
-  doi: 10.48550/arXiv.2610.04140
-  url: https://arxiv.org/abs/2610.04140
+  conference:
+    name: ICLR 2027
+  collection-title: The Fifteenth International Conference on Learning Representations
+  year: 2027
+  status: in-press
+  url: https://openreview.net/forum?id=TZhaKP3ihm

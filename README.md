@@ -2,7 +2,7 @@
 
 [![arXiv](https://img.shields.io/badge/arXiv-2610.04140-b31b1b.svg)](https://arxiv.org/abs/2610.04140) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-ExpertMuon-Compass adjusts the length of each expert's Muon update using its alignment with the current gradient. One factor compares experts that perform the same projection in one layer. A second factor measures agreement across the output rows of each matrix and turns it into a single radius. Both multiply the entire update, preserving its direction. [Vaidya et al., 2026](https://arxiv.org/abs/2610.04140)
+ExpertMuon-Compass adjusts the length of each expert's Muon update using its alignment with the current gradient. One factor compares experts that perform the same projection in one layer. A second factor measures agreement across the output rows of each matrix and turns it into a single radius. Both multiply the entire update, preserving its direction. [Vaidya et al., ICLR 2027](https://openreview.net/forum?id=TZhaKP3ihm)
 
 This repository contains the optimizer. The training code and per-seed results behind the paper's experiments are in the paper's supplementary material. The [project page](https://neuristemic.ai/expertmuon-compass/) gives an illustrated overview of the method. For a short sample run on a laptop, see [`examples/sample_run.ipynb`](examples/sample_run.ipynb).
 
@@ -198,17 +198,15 @@ Run `python -m pip install -e '.[torch,jax]' pytest` and `python -m pytest` from
 
 ## Citation
 
-If you use ExpertMuon-Compass, please cite the preprint. [arXiv:2610.04140](https://arxiv.org/abs/2610.04140)
+If you use ExpertMuon-Compass, please cite the [paper accepted at ICLR 2027](https://openreview.net/forum?id=TZhaKP3ihm). The preprint is available on [arXiv](https://arxiv.org/abs/2610.04140).
 
 ```bibtex
-@misc{vaidya2026expertmuoncompass,
-  title         = {{ExpertMuon-Compass}: Alignment-Guided Step Sizes for Mixture-of-Experts Training},
-  author        = {Omatharv Bharat Vaidya and Ashwin Vinod and Pedram Akbarian and
-                   Aditya Sai Ellendula and Connor T. Jerzak and Nhat Ho},
-  year          = {2026},
-  eprint        = {2610.04140},
-  archivePrefix = {arXiv},
-  primaryClass  = {cs.LG},
-  doi           = {10.48550/arXiv.2610.04140}
+@inproceedings{vaidya2027expertmuoncompass,
+  title     = {{ExpertMuon-Compass}: Alignment-Guided Step Sizes for Mixture-of-Experts Training},
+  author    = {Omatharv Bharat Vaidya and Ashwin Vinod and Pedram Akbarian and
+               Aditya Sai Ellendula and Connor T. Jerzak and Nhat Ho},
+  booktitle = {The Fifteenth International Conference on Learning Representations},
+  year      = {2027},
+  url       = {https://openreview.net/forum?id=TZhaKP3ihm}
 }
 ```
