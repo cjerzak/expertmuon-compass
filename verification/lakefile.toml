@@ -1,0 +1,19 @@
+name = "CompassVerification"
+version = "0.1.0"
+defaultTargets = ["Compass"]
+
+[leanOptions]
+autoImplicit = false
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+rev = "v4.37.0-rc2"
+
+[[require]]
+name = "SciLean"
+git = "https://github.com/scilean/SciLean.git"
+rev = "ed6cc845fc5fcc94f4c592868ea86fea4f94b2c3"
+
+[[lean_lib]]
+name = "Compass"
