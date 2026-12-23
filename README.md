@@ -200,7 +200,7 @@ Run `python -m pip install -e '.[torch,jax]' pytest` and `python -m pytest` from
 
 ## Citation
 
-If you use ExpertMuon-Compass, please cite the [paper accepted at ICLR 2027](https://openreview.net/forum?id=TZhaKP3ihm). The preprint is available on [arXiv](https://arxiv.org/abs/2610.04140).
+If you use ExpertMuon-Compass, please cite the [paper forthcoming at ICLR 2027](https://openreview.net/forum?id=TZhaKP3ihm). The preprint is available on [arXiv](https://arxiv.org/abs/2610.04140).
 
 ```bibtex
 @inproceedings{vaidya2027expertmuoncompass,
