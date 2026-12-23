@@ -4,16 +4,15 @@ from __future__ import annotations
 
 import argparse
 import difflib
-from functools import cache
 import json
-from pathlib import Path
 import sys
+from functools import cache
+from pathlib import Path
 
 import jax
 import jaxlib
 import numpy as np
 import optax
-
 from trace_ir import NOMINAL, SHAPE_FACTOR, implementation, node, require, topo, trace
 
 HERE = Path(__file__).resolve().parent

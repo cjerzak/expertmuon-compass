@@ -7,7 +7,6 @@ import unittest
 import jax
 import jax.numpy as jnp
 import numpy as np
-
 from export import Emit, program_code
 from trace_ir import Reader, digest, factor_out, factors, packed, programs, tensors, topo, trace
 

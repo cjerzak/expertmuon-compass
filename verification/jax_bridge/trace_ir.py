@@ -8,19 +8,18 @@ not a proof that every Python specialization has the same trace.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from functools import cache
 import hashlib
 import json
 import math
+from dataclasses import dataclass
+from functools import cache
 
 import jax
 import jax.numpy as jnp
-from jax.extend import core
 import numpy as np
+from jax.extend import core
 
 from expertmuon_compass import jax as implementation
-
 
 # Strings are exact decimals for the generated Lean model. The trace reader
 # checks the bits obtained by rounding the same Python values at each dtype.
