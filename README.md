@@ -6,6 +6,8 @@ ExpertMuon-Compass adjusts the length of each expert's Muon update using its ali
 
 This repository contains the optimizer. The training code and per-seed results behind the paper's experiments are in the paper's supplementary material. The [project page](https://neuristemic.ai/expertmuon-compass/) gives an illustrated overview of the method. For a short sample run on a laptop, see [`examples/sample_run.ipynb`](examples/sample_run.ipynb).
 
+The [Lean 4 proofs](verification/README.md) cover the perturbation theorem, the Newton–Schulz bounds, and the real-arithmetic model of the packed JAX update.
+
 ## Install
 
 Install the backend you use straight from GitHub.
